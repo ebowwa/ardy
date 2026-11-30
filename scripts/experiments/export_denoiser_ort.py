@@ -13,8 +13,11 @@ What it does (in one pass, serially):
   3. Exports ``model.denoiser`` (the CFG wrapper) to ONNX with those REAL captured inputs at
      fixed representative shapes (no dynamic axes) via torch.onnx.export, reusing the
      proven ``_onnx_export_mode`` helper from scripts/export_onnx.py.
+     ``--skip-constraint-pass`` instead exports ``_TwoPassSeparated`` — the same wrapper
+     math with the constraint batch element removed (2x batch, w_cstr combine term dropped,
+     -> denoiser_fp32_2pass.onnx). Exact for the text-only workload, where w_cstr==0.
   4. Quantizes the ONNX to int8-dynamic with onnxruntime.quantization.quantize_dynamic
-     (weight_type=QuantType.QInt8; x86-friendly).
+     (weight_type=QuantType.QInt8; x86-friendly). Skipped for --skip-constraint-pass.
   5. Parity check at step level: torch wrapper vs ORT fp32 vs ORT int8 on the captured inputs,
      max abs diff per output element.
 
@@ -51,6 +54,84 @@ WRAPPER_ARG_ORDER = [
 ]
 
 
+class _TwoPassSeparated(torch.nn.Module):
+    """Mirror of ``AutoLatentClassifierFreeGuidedModelSeparated.forward`` (ardy/model/cfg.py)
+    without the constraint batch element: the inner batch doubles (row 0 = text-only pass,
+    row 1 = unconditional pass) instead of tripling, and the combine drops the
+    ``cfg_weight_cstr`` term:
+
+        3-pass: out_uncond + w_text*(out_text - out_uncond) + w_cstr*(out_cstr - out_uncond)
+        2-pass: out_uncond + w_text*(out_text - out_uncond)
+
+    With w_cstr == 0.0 and finite activations the dropped term is exactly +0.0, so the two
+    formulas agree up to IEEE -0.0 handling. ``cfg_weight_cstr`` is still accepted for the
+    uniform wrapper API but must be zero (asserted by the caller's parity check).
+    """
+
+    def __init__(self, separated_wrapper):
+        super().__init__()
+        self.model = separated_wrapper.model  # the inner denoiser inside the Separated wrapper
+
+    def forward(
+        self,
+        cfg_weight_text, cfg_weight_cstr, x, history_len, generation_len, future_len,
+        history_mask, generation_mask, future_mask, history_token_mask,
+        generation_token_mask, future_token_mask, text_feat, text_feat_pad_mask,
+        timesteps, first_heading_angle, motion_mask, observed_motion,
+    ):
+        # Row layout mirrors cfg.py lines 74-127: pass 0 carries real text with zeroed
+        # constraints, the last row carries zero text and zero constraints.
+        x_2 = torch.cat([x, x], dim=0)
+        history_len_2 = torch.cat([history_len, history_len], dim=0)
+        generation_len_2 = torch.cat([generation_len, generation_len], dim=0)
+        future_len_2 = torch.cat([future_len, future_len], dim=0)
+        history_mask_2 = torch.cat([history_mask, history_mask], dim=0)
+        generation_mask_2 = torch.cat([generation_mask, generation_mask], dim=0)
+        future_mask_2 = torch.cat([future_mask, future_mask], dim=0)
+        history_token_mask_2 = torch.cat([history_token_mask, history_token_mask], dim=0)
+        generation_token_mask_2 = torch.cat([generation_token_mask, generation_token_mask], dim=0)
+        future_token_mask_2 = torch.cat([future_token_mask, 0 * future_token_mask], dim=0)
+        text_feat_2 = torch.cat([text_feat, 0 * text_feat], dim=0)
+        text_feat_pad_mask_2 = torch.cat([text_feat_pad_mask, 0 * text_feat_pad_mask], dim=0)
+        timesteps_2 = torch.cat([timesteps, timesteps], dim=0)
+        first_heading_angle_2 = (
+            torch.cat([first_heading_angle, first_heading_angle], dim=0)
+            if first_heading_angle is not None
+            else None
+        )
+        # The 3-pass graph zeroes the constraint rows (0 * mm); rows 0 and 2 are both zero,
+        # so the 2-pass mirror is all-zero as well.
+        motion_mask_2 = (
+            torch.cat([0 * motion_mask, 0 * motion_mask], dim=0) if motion_mask is not None else None
+        )
+        observed_motion_2 = (
+            torch.cat([0 * observed_motion, 0 * observed_motion], dim=0)
+            if observed_motion is not None
+            else None
+        )
+
+        out_2 = self.model(
+            x=x_2,
+            history_len=history_len_2,
+            generation_len=generation_len_2,
+            future_len=future_len_2,
+            history_mask=history_mask_2 > 0.5,
+            generation_mask=generation_mask_2 > 0.5,
+            future_mask=future_mask_2 > 0.5,
+            history_token_mask=history_token_mask_2 > 0.5,
+            generation_token_mask=generation_token_mask_2 > 0.5,
+            future_token_mask=future_token_mask_2 > 0.5,
+            text_feat=text_feat_2,
+            text_feat_pad_mask=text_feat_pad_mask_2 > 0.5,
+            timesteps=timesteps_2,
+            first_heading_angle=first_heading_angle_2,
+            motion_mask=motion_mask_2,
+            observed_motion=observed_motion_2,
+        )
+        out_text, out_uncond = torch.chunk(out_2, 2, dim=0)
+        return out_uncond + cfg_weight_text * (out_text - out_uncond)
+
+
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--model", required=True, help="Model name (see registry).")
@@ -66,6 +147,16 @@ def parse_args():
     p.add_argument("--suffix", default=None, help="Filename suffix for the quantized model.")
     p.add_argument("--probe-only", action="store_true", help="Only print captured shapes; no export.")
     p.add_argument("--skip-quantize", action="store_true")
+    p.add_argument(
+        "--skip-constraint-pass",
+        action="store_true",
+        help="Export a 2-pass graph (text-only + unconditional batch elements) to "
+        "denoiser_fp32_2pass.onnx instead of the 3-pass separated-CFG graph. Exact iff "
+        "cfg_weight_cstr==0: the combine (ardy/model/cfg.py:149) drops the "
+        "cfg_weight_cstr * (out_cstr - out_uncond) term, which is exactly zero for finite "
+        "outputs when the weight is zero — the server's text-only workload (one "
+        "--cfg_weight float -> w_cstr=0.0, motion_mask/observed_motion=None).",
+    )
     return p.parse_args()
 
 
@@ -202,14 +293,16 @@ def main():
 
     out_dir = args.out_dir or os.path.expanduser(f"~/ort_trial/{resolved}")
     os.makedirs(out_dir, exist_ok=True)
-    fp32_path = os.path.join(out_dir, "denoiser_fp32.onnx")
+    graph_variant = "2pass" if args.skip_constraint_pass else "3pass-separated"
+    fp32_path = os.path.join(out_dir, "denoiser_fp32_2pass.onnx" if args.skip_constraint_pass else "denoiser_fp32.onnx")
     suffix = args.suffix or f"int8dynamic_{args.weight_type}" + ("_pc" if args.per_channel else "")
     int8_path = os.path.join(out_dir, f"denoiser_{suffix}.onnx")
+    want_quantize = not args.skip_quantize and not args.skip_constraint_pass  # fp32-only for the 2-pass trial
 
     # ── 4. Export the CFG wrapper to ONNX (fixed shapes, real inputs) ──
     from export_onnx import _onnx_export_mode  # proven TorchScript-export state helper
 
-    export_module = model.denoiser
+    export_module = _TwoPassSeparated(model.denoiser) if args.skip_constraint_pass else model.denoiser
     # All 18 positional args (the Separated forward has no defaults): None inputs are
     # traced through the `is not None` branches and baked out of the graph.
     input_names = list(WRAPPER_ARG_ORDER)
@@ -231,7 +324,7 @@ def main():
     print(f"export done in {time.time() - t0:.1f}s, size={os.path.getsize(fp32_path) / 1e6:.0f}MB")
 
     # ── 5. Quantize int8-dynamic ──
-    if not args.skip_quantize:
+    if want_quantize:
         import onnxruntime as ort
         from onnxruntime.quantization import QuantType, quantize_dynamic
 
@@ -243,6 +336,8 @@ def main():
         t0 = time.time()
         quantize_dynamic(fp32_path, int8_path, weight_type=wtype, per_channel=args.per_channel)
         print(f"quantize done in {time.time() - t0:.1f}s, size={os.path.getsize(int8_path) / 1e6:.0f}MB")
+    elif args.skip_constraint_pass:
+        print("2-pass graph: quantization skipped (the resident server runs this variant fp32).")
 
     # ── 6. Step-level parity: torch vs ORT fp32 vs ORT int8 ──
     import onnxruntime as ort
@@ -266,14 +361,30 @@ def main():
 
     ref_np = ref.numpy()
     fp32_np = ort_out(fp32_path)
-    print("\n── step-level parity (max abs diff vs torch fp32) ──")
-    print(f"ORT fp32:  max={np.abs(ref_np - fp32_np).max():.3e} mean={np.abs(ref_np - fp32_np).mean():.3e}")
-    if not args.skip_quantize:
+    print("\n── step-level parity (max abs diff vs torch fp32 3-pass) ──")
+    print(f"ORT {graph_variant}:  max={np.abs(ref_np - fp32_np).max():.3e} mean={np.abs(ref_np - fp32_np).mean():.3e}")
+    if want_quantize:
         q_np = ort_out(int8_path)
         print(f"ORT int8:  max={np.abs(ref_np - q_np).max():.3e} mean={np.abs(ref_np - q_np).mean():.3e}")
         meta["parity_ort_fp32_max"] = float(np.abs(ref_np - fp32_np).max())
         meta["parity_ort_int8_max"] = float(np.abs(ref_np - q_np).max())
     meta["parity_ort_fp32_mean"] = float(np.abs(ref_np - fp32_np).mean())
+    meta["graph_variant"] = graph_variant
+    if args.skip_constraint_pass:
+        # The decisive engine-level check: same ORT runtime, only the batch differs
+        # (2 vs 3). Bitwise equality here is what makes the skip identity-exact end to end.
+        three_pass_path = os.path.join(out_dir, "denoiser_fp32.onnx")
+        if os.path.exists(three_pass_path):
+            ort3_np = ort_out(three_pass_path)
+            bitwise = bool(np.array_equal(ort3_np, fp32_np))
+            print(
+                f"ORT 3-pass vs ORT 2-pass: max={np.abs(ort3_np - fp32_np).max():.3e} "
+                f"bitwise_equal={bitwise}"
+            )
+            meta["parity_ort3_vs_ort2_max"] = float(np.abs(ort3_np - fp32_np).max())
+            meta["ort3_bitwise_equal_ort2"] = bitwise
+        else:
+            print(f"ORT 3-pass vs ORT 2-pass: {three_pass_path} not found; skipped.")
 
     meta["fp32_onnx_mb"] = os.path.getsize(fp32_path) / 1e6
     if os.path.exists(int8_path):

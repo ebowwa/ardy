@@ -22,9 +22,18 @@ WHAT IT DOES
    <ARDY_ORT_DIR>/<resolved_model>/denoiser_fp32.onnx exists, the CFG-wrapped
    denoiser is swapped for an ORTDenoiser ONNX-Runtime session right after
    load_model (one graph serves every denoising step; the 3x separated-CFG batch
-   is inside the graph), logged as "denoiser: ORT fp32 (<path>)". Missing graph
+   is inside the graph), logged as "denoiser: ORT fp32 (<path>)". When
+   denoiser_fp32_2pass.onnx sits next to it (export_denoiser_ort.py
+   --skip-constraint-pass), a second session is built and every w_cstr == 0
+   step routes there instead: the separated-CFG combine's constraint term
+   cfg_weight_cstr * (out_cstr - out_uncond) (ardy/model/cfg.py:149) is exactly
+   zero for w_cstr == 0, so the constraint pass is dead compute for the
+   text-only workload this server serves. ARDY_ORT_ONE_SESSION=1 skips the
+   3-pass build (2-pass-only resident config, ~0.6 GB lighter). Missing graph
    falls back to the checkpoint's torch denoiser. /health and every response's
-   timings record "denoiser_backend": "ort-fp32" | "torch".
+   timings record "denoiser_backend": "ort-fp32" | "torch", plus
+   "denoiser_2pass" (health) and per-request "denoiser_2pass_calls" (timings)
+   as routing proof.
 3. POST /generate {"prompt", "duration"=2.0, "seed"=1234, "diffusion_steps"=null,
    "model"="ARDY-Core-RP-20FPS-Horizon40"} -> {"npz_path", "timings", "joints_md5"}.
    Deterministic per seed: random/np/torch seeded before each generation (same as
@@ -93,6 +102,9 @@ CHECKPOINTS_DIR = os.environ.get("CHECKPOINTS_DIR")
 OUTPUT_DIR = os.environ.get("ARDY_OUT_DIR", "/home/user/ardy-out")
 CFG_WEIGHT = 2.0  # scripts/generate.py default text CFG weight
 ORT_DIR = os.environ.get("ARDY_ORT_DIR")  # holds <model>/denoiser_fp32.onnx (optional)
+# ARDY_ORT_ONE_SESSION=1 keeps only the 2-pass no-constraint session resident (saves
+# ~0.6 GB); a w_cstr != 0 step then raises instead of silently dropping the guidance term.
+ORT_ONE_SESSION = os.environ.get("ARDY_ORT_ONE_SESSION", "") not in ("", "0")
 
 STATE = {"model": None, "resolved": None, "backend": "torch", "served": 0, "counter": 0}
 GEN_LOCK = threading.Lock()  # one generation at a time; encoder call happens under it
@@ -139,9 +151,21 @@ class ORTDenoiser:
     order (see denoising_step call site); None motion_mask/observed_motion are
     skipped (they were baked out of the graph at export time), and one graph serves
     every denoising step because ``timesteps`` stayed a runtime input.
+
+    2-PASS ROUTING: when <ARDY_ORT_DIR>/<model>/denoiser_fp32_2pass.onnx exists (exported
+    with export_denoiser_ort.py --skip-constraint-pass), a second session is built and used
+    for every step whose cfg_weight_cstr == 0.0. The separated-CFG combine
+    (ardy/model/cfg.py:149) is
+
+        out_uncond + w_text*(out_text - out_uncond) + w_cstr*(out_cstr - out_uncond)
+
+    so with w_cstr == 0 the constraint pass (batch element 1) contributes exactly zero and
+    the 2x-batch graph is equivalent; w_cstr != 0 steps route to the full 3-pass session.
+    Both graphs share the same input names (batch is doubled/tripled inside the graph), so
+    the feed logic is unchanged.
     """
 
-    def __init__(self, onnx_path, inner, threads=8):
+    def __init__(self, onnx_path, inner, threads=8, twopass_path=None, threepass=True):
         import onnxruntime as ort
 
         # Capture the light attributes the codebase reads at runtime (ardy_model.py
@@ -159,9 +183,29 @@ class ORTDenoiser:
         so.inter_op_num_threads = 1
         so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
         so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        self.session = ort.InferenceSession(onnx_path, so, providers=["CPUExecutionProvider"])
-        self.input_names = [i.name for i in self.session.get_inputs()]
+        self.twopass_path = twopass_path
+        self.session = None
+        self.session_2pass = None
+        if onnx_path and threepass:
+            self.session = ort.InferenceSession(onnx_path, so, providers=["CPUExecutionProvider"])
+        if twopass_path:
+            try:
+                self.session_2pass = ort.InferenceSession(twopass_path, so, providers=["CPUExecutionProvider"])
+            except Exception as e:  # keep serving on the 3-pass session if the 2nd build fails
+                print(f"[denoiser] 2-pass session unavailable ({type(e).__name__}: {e}); "
+                      f"every step uses the 3-pass graph", flush=True)
+                self.twopass_path = None
+        if self.session is None and self.session_2pass is None:
+            raise RuntimeError("no ONNX session could be built")
+        sessions = [s for s in (self.session, self.session_2pass) if s is not None]
+        self.input_names = [i.name for i in sessions[0].get_inputs()]
+        if len(sessions) > 1:
+            names_2 = {i.name for i in sessions[1].get_inputs()}
+            if names_2 != set(self.input_names):
+                raise RuntimeError(f"2-pass and 3-pass graphs disagree on input names: "
+                                   f"{sorted(names_2)} vs {sorted(self.input_names)}")
         self.calls = 0
+        self.twopass_calls = 0
 
     def eval(self):
         return self
@@ -213,7 +257,19 @@ class ORTDenoiser:
                 # value-exact.
                 t = t.to(torch.float32)
             feed[name] = t.numpy()
-        out = self.session.run(None, feed)[0]
+        # Route on the constraint guidance weight (cfg.py:149): exactly zero -> the
+        # constraint pass cannot change the output, run the 2x-batch graph. Anything
+        # else -> the full 3x-batch separated-CFG graph.
+        session = self.session
+        if self.session_2pass is not None and float(cfg_weight_cstr.flatten()[0]) == 0.0:
+            session = self.session_2pass
+            self.twopass_calls += 1
+        elif self.session is None:
+            raise ValueError(
+                "cfg_weight_cstr != 0 requires the 3-pass session, which is not resident "
+                "(2-pass-only configuration); refusing to silently drop the guidance term."
+            )
+        out = session.run(None, feed)[0]
         self.calls += 1
         return torch.from_numpy(out)
 
@@ -224,9 +280,9 @@ def _build_text_encoder():
     return load_text_encoder(mode=TEXT_ENCODER_MODE, url=TEXT_ENCODER_URL)
 
 
-def _maybe_apply_ort(model, resolved: str):
-    """Swap the CFG-wrapped denoiser for an ORT fp32 session when the model's
-    exported graph exists under ARDY_ORT_DIR. Returns (backend, onnx_path|None).
+def _maybe_apply_ort(model, resolved: str, onnx_path=None):
+    """Swap the CFG-wrapped denoiser for ORT fp32 session(s) when the model's exported
+    graph(s) exist under ARDY_ORT_DIR. Returns (backend, onnx_path|None).
 
     The swap goes through model._modules: assigning a non-nn.Module object to
     model.denoiser directly raises TypeError, while _modules keeps
@@ -234,15 +290,28 @@ def _maybe_apply_ort(model, resolved: str):
     forward running in ORT. A missing graph file falls back to torch silently; a
     failed session build falls back with one logged line, so a resident server
     never crash-loops on a bad export.
+
+    When <dir>/denoiser_fp32_2pass.onnx also exists, it is built as the second session
+    and serves every w_cstr == 0 step (the server's whole text-only workload; see the
+    ORTDenoiser docstring for the identity argument). ARDY_ORT_ONE_SESSION=1 skips the
+    3-pass build to save ~0.6 GB, making 2-pass the resident default.
     """
     if not ORT_DIR:
         return "torch", None
-    onnx_path = os.path.join(ORT_DIR, resolved, "denoiser_fp32.onnx")
-    if not os.path.exists(onnx_path):
+    onnx_path = onnx_path or os.path.join(ORT_DIR, resolved, "denoiser_fp32.onnx")
+    twopass_path = os.path.join(os.path.dirname(onnx_path), "denoiser_fp32_2pass.onnx")
+    has_3pass = os.path.exists(onnx_path)
+    has_2pass = os.path.exists(twopass_path)
+    if not has_3pass and not has_2pass:
         return "torch", None
     try:
         shim = ORTDenoiser(
-            onnx_path, model.denoiser, threads=torch.get_num_threads())
+            onnx_path if has_3pass else None,
+            model.denoiser,
+            threads=torch.get_num_threads(),
+            twopass_path=twopass_path if has_2pass else None,
+            threepass=not ORT_ONE_SESSION,
+        )
         model._modules["denoiser"] = shim
         # HybridMotionConverter.from_model() kept its own reference to the torch
         # wrapper, which alone would keep the ~0.6 GB of fp32 weights resident.
@@ -254,7 +323,11 @@ def _maybe_apply_ort(model, resolved: str):
     except Exception as e:
         print(f"[model] ORT denoiser unavailable ({type(e).__name__}: {e}); using torch", flush=True)
         return "torch", None
-    return "ort-fp32", onnx_path
+    sessions = "3-pass" if shim.session is not None else ""
+    if shim.session_2pass is not None:
+        sessions = (sessions + "+2-pass" if sessions else "2-pass")
+    print(f"[model] denoiser sessions: {sessions or 'none'}", flush=True)
+    return "ort-fp32", shim.twopass_path or onnx_path
 
 
 def _load_resident_model(resolved: str, text_encoder):
@@ -343,6 +416,8 @@ def generate_one(model, resolved: str, prompt: str, duration: float, seed: int,
     pad_mask = length_to_mask(lengths)
     first_heading_angle = torch.zeros(len(texts), device="cpu")  # facing +Z, as generate.py
 
+    shim = model._modules.get("denoiser")
+    twopass_before = getattr(shim, "twopass_calls", 0)
     t_model = time.perf_counter()
     with torch.no_grad():
         motion = model(
@@ -392,6 +467,10 @@ def generate_one(model, resolved: str, prompt: str, duration: float, seed: int,
             "post_s": round(post_s, 3),
             "total_s": round(total_s, 3),
             "denoiser_backend": backend,
+            # Proof of routing: a text-only request (w_cstr==0) must run every denoising
+            # step through the 2-pass graph when that session is resident.
+            "denoiser_2pass_calls": max(0, getattr(shim, "twopass_calls", 0) - twopass_before)
+            if shim is not None else 0,
         },
         "joints_md5": joints_md5,
         "model": resolved,
@@ -416,12 +495,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.startswith("/health"):
+            shim = getattr(STATE["model"], "_modules", {}).get("denoiser") if STATE["model"] else None
             self._send({
                 "status": "ok",
                 "model": STATE["resolved"],
                 "generations_served": STATE["served"],
                 "busy": GEN_LOCK.locked(),
                 "denoiser_backend": STATE["backend"],
+                "denoiser_2pass": bool(getattr(shim, "session_2pass", None) is not None),
             })
         else:
             self._send({"error": "not found"}, 404)
