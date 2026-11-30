@@ -105,6 +105,12 @@ ORT_DIR = os.environ.get("ARDY_ORT_DIR")  # holds <model>/denoiser_fp32.onnx (op
 # ARDY_ORT_ONE_SESSION=1 keeps only the 2-pass no-constraint session resident (saves
 # ~0.6 GB); a w_cstr != 0 step then raises instead of silently dropping the guidance term.
 ORT_ONE_SESSION = os.environ.get("ARDY_ORT_ONE_SESSION", "") not in ("", "0")
+# 2-pass routing is OFF by default: the 2x-batch graph is cosine-identical but NOT
+# bit-exact end-to-end (full-generation md5 changes at ULP scale; the ORT batch-2 vs
+# batch-3 kernels round differently somewhere along the 10-step loop even though the
+# step-0 parity probe is bitwise equal). Set ARDY_ORT_TWOPASS=1 to trade the exact
+# md5 contract for the ~1.3x denoiser speedup.
+ORT_TWOPASS_ENABLED = os.environ.get("ARDY_ORT_TWOPASS", "") not in ("", "0")
 
 STATE = {"model": None, "resolved": None, "backend": "torch", "served": 0, "counter": 0}
 GEN_LOCK = threading.Lock()  # one generation at a time; encoder call happens under it
@@ -288,9 +294,10 @@ def _maybe_apply_ort(model, resolved: str, onnx_path=None):
     failed session build falls back with one logged line, so a resident server
     never crash-loops on a bad export.
 
-    When <dir>/denoiser_fp32_2pass.onnx also exists, it is built as the second session
-    and serves every w_cstr == 0 step (the server's whole text-only workload; see the
-    ORTDenoiser docstring for the identity argument). ARDY_ORT_ONE_SESSION=1 skips the
+    When <dir>/denoiser_fp32_2pass.onnx also exists AND ARDY_ORT_TWOPASS=1, it is built as
+    the second session and serves every w_cstr == 0 step (see the ORTDenoiser docstring for
+    the identity argument and its current limit: cosine-exact, not bit-exact). Default OFF
+    keeps the served md5 identical to the 3-pass graph. ARDY_ORT_ONE_SESSION=1 skips the
     3-pass build to save ~0.6 GB, making 2-pass the resident default.
     """
     if not ORT_DIR and not onnx_path:
@@ -298,7 +305,7 @@ def _maybe_apply_ort(model, resolved: str, onnx_path=None):
     onnx_path = onnx_path or os.path.join(ORT_DIR, resolved, "denoiser_fp32.onnx")
     twopass_path = os.path.join(os.path.dirname(onnx_path), "denoiser_fp32_2pass.onnx")
     has_3pass = os.path.exists(onnx_path)
-    has_2pass = os.path.exists(twopass_path)
+    has_2pass = os.path.exists(twopass_path) and ORT_TWOPASS_ENABLED
     if not has_3pass and not has_2pass:
         return "torch", None
     try:
