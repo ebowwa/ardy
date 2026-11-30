@@ -85,7 +85,7 @@ def main():
     results = {"threshold": args.threshold, "prompts": PROBE_PROMPTS, "entries": {}}
 
     print(f"reference: {args.merged_dir} (bf16 cpu) + supervised={args.supervised_dir}")
-    reference = build_encoder("none", "cpu", args.merged_dir, args.supervised_dir, None)
+    reference = build_encoder(None, "cpu", args.merged_dir, args.supervised_dir, None)
     ref_embeds = []
     t0 = time.time()
     for prompt in PROBE_PROMPTS:
