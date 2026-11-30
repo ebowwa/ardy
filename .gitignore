@@ -164,3 +164,4 @@ nohup.out
 train_done
 .aider*
 onelogger.err
+.DS_Store
