@@ -60,13 +60,14 @@ class LLM2VecEncoder:
             # and the quantized modules can be moved between devices after loading.
             try:
                 import torchao  # noqa: F401
+                from torchao.quantization import Int8WeightOnlyConfig
                 from transformers import TorchAoConfig
             except ImportError as error:
                 raise ImportError(
                     "int8wo text-encoder loading requires the torchao dependency. "
                     "Install it with `pip install 'ardy[quantization]'`."
                 ) from error
-            load_kwargs["quantization_config"] = TorchAoConfig("int8_weight_only")
+            load_kwargs["quantization_config"] = TorchAoConfig(Int8WeightOnlyConfig())
             load_kwargs["low_cpu_mem_usage"] = True
         elif quantization is not None:
             raise ValueError("Unsupported text-encoder quantization. Choose 'int8', 'int8wo' or None.")

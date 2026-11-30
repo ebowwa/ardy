@@ -185,6 +185,7 @@ def test_llm2vec_int8wo_passes_torchao_config_and_moves_after_load():
 
     with (
         patch.dict(sys.modules, {"torchao": Mock()}),
+        patch("torchao.quantization.Int8WeightOnlyConfig") as int8_cfg,
         patch("transformers.TorchAoConfig") as config_cls,
         patch(
             "ardy.model.llm2vec.llm2vec_wrapper.LLM2Vec.from_pretrained",
@@ -200,7 +201,7 @@ def test_llm2vec_int8wo_passes_torchao_config_and_moves_after_load():
             quantization="int8wo",
         )
 
-    config_cls.assert_called_once_with("int8_weight_only")
+    config_cls.assert_called_once_with(int8_cfg.return_value)
     kwargs = from_pretrained.call_args.kwargs
     assert kwargs["quantization_config"] is config_cls.return_value
     loaded.to.assert_called_once_with("mps")
