@@ -130,8 +130,8 @@ def _resolve_text_encoder_quantization(quantization: Optional[str]) -> Optional[
     quantization = str(quantization).strip().lower()
     if quantization in ("", "none", "native"):
         return None
-    if quantization not in ("int8", "int8wo"):
-        raise ValueError("Unsupported text-encoder quantization. Choose 'int8', 'int8wo' or 'none'.")
+    if quantization not in ("int8", "int8wo", "int4wo"):
+        raise ValueError("Unsupported text-encoder quantization. Choose 'int8', 'int8wo', 'int4wo' or 'none'.")
     return quantization
 
 
@@ -147,7 +147,7 @@ def _validate_int8_device(device: str, quantization: str) -> None:
                 f"CUDA device index {parsed_device.index} is unavailable; found {torch.cuda.device_count()} CUDA device(s)."
             )
         return
-    # int8wo (torchao weight-only) supports mps, cpu and cuda.
+    # int8wo/int4wo (torchao weight-only) support mps, cpu and cuda.
     if parsed_device.type == "mps" and not (
         hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
     ):
@@ -181,9 +181,9 @@ def load_text_encoder(
         fp32: Use float32 instead of the default bfloat16.
         device: Target device. When None, uses cuda if available else cpu.
         quantization: Optional local-encoder weight quantization. ``"int8"``
-            enables bitsandbytes INT8 loading (CUDA only). ``"int8wo"`` enables
-            torchao int8 weight-only loading (MPS/CPU/CUDA). When None, falls
-            back to TEXT_ENCODER_QUANTIZATION.
+            enables bitsandbytes INT8 loading (CUDA only). ``"int8wo"`` /
+            ``"int4wo"`` enable torchao weight-only loading (MPS/CPU/CUDA).
+            When None, falls back to TEXT_ENCODER_QUANTIZATION.
 
     Returns:
         The instantiated text encoder placed on ``device``.
@@ -208,9 +208,7 @@ def load_text_encoder(
         raise ValueError("fp32 and INT8 text-encoder quantization cannot be enabled together.")
     if device is None:
         device = "cuda" if torch.cuda.is_available() else "cpu"
-    if quantization == "int8":
-        _validate_int8_device(device, quantization)
-    elif quantization == "int8wo":
+    if quantization in ("int8", "int8wo", "int4wo"):
         _validate_int8_device(device, quantization)
 
     resolved_url = url or get_env_var("TEXT_ENCODER_URL", DEFAULT_TEXT_ENCODER_URL)

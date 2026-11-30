@@ -69,8 +69,23 @@ class LLM2VecEncoder:
                 ) from error
             load_kwargs["quantization_config"] = TorchAoConfig(Int8WeightOnlyConfig())
             load_kwargs["low_cpu_mem_usage"] = True
+        elif quantization == "int4wo":
+            # torchao int4 weight-only: ~4 bits/param. CPU/MPS int4 kernels are
+            # limited (x86 CPU often has no fast int4pack path) — measure before
+            # assuming a win over int8wo; the embedding gate decides fidelity.
+            try:
+                import torchao  # noqa: F401
+                from torchao.quantization import Int4WeightOnlyConfig
+                from transformers import TorchAoConfig
+            except ImportError as error:
+                raise ImportError(
+                    "int4wo text-encoder loading requires the torchao dependency. "
+                    "Install it with `pip install 'ardy[quantization]'`."
+                ) from error
+            load_kwargs["quantization_config"] = TorchAoConfig(Int4WeightOnlyConfig())
+            load_kwargs["low_cpu_mem_usage"] = True
         elif quantization is not None:
-            raise ValueError("Unsupported text-encoder quantization. Choose 'int8', 'int8wo' or None.")
+            raise ValueError("Unsupported text-encoder quantization. Choose 'int8', 'int8wo', 'int4wo' or None.")
 
         self.model = LLM2Vec.from_pretrained(
             base_model_name_or_path=base_model_name_or_path,
