@@ -1,0 +1,252 @@
+{
+  "model": "ARDY-Core-RP-20FPS-Horizon40",
+  "onnx": "/home/user/ort_trial_calib/ARDY-Core-RP-20FPS-Horizon40/denoiser_int8static_u8a8_fold_gemm.onnx",
+  "label": "int8cal_v3",
+  "seeds": [
+    1234,
+    7,
+    99,
+    2025
+  ],
+  "duration": 2.0,
+  "thresholds": {
+    "min_motion_cosine": 0.995,
+    "min_foot_contact_agreement": 0.95,
+    "max_relative_jitter_increase": 1.5
+  },
+  "ort_fp32_baseline": {
+    "wall": 10.7,
+    "timing": {
+      "median": 0.51,
+      "min": 0.51,
+      "max": 0.52
+    },
+    "joints_md5": "75ba9d3741a1",
+    "npz": "/home/user/ort_trial_calib/ARDY-Core-RP-20FPS-Horizon40/gate_v3_gemm/ort_fp32_throwaway.npz"
+  },
+  "per_seed": {
+    "1234": {
+      "torch": {
+        "wall": 7.9,
+        "timing": {
+          "median": 0.75,
+          "min": 0.75,
+          "max": 0.75
+        },
+        "joints_md5": "6e457387d8c0",
+        "npz": "/home/user/ort_trial_calib/ARDY-Core-RP-20FPS-Horizon40/gate_v3_gemm/torch_s1234.npz"
+      },
+      "ort": {
+        "wall": 7.9,
+        "timing": {
+          "median": 0.4,
+          "min": 0.39,
+          "max": 0.4
+        },
+        "joints_md5": "c5bac1d8ec75",
+        "npz": "/home/user/ort_trial_calib/ARDY-Core-RP-20FPS-Horizon40/gate_v3_gemm/int8cal_v3_s1234.npz"
+      },
+      "compare": {
+        "gate": {
+          "failures": [],
+          "passed": true
+        },
+        "metrics": {
+          "candidate_temporal_jitter": 0.0059736356980832584,
+          "foot_contact_agreement": 0.95,
+          "joint_max_error_m": 0.17122572255151672,
+          "joint_mean_error_m": 0.06582751782640965,
+          "motion_cosine": 0.9976953696072333,
+          "reference_temporal_jitter": 0.0038954175472627655,
+          "relative_temporal_jitter_increase": 0.5335033088508873,
+          "root_final_error_m": 0.06589444894947542,
+          "root_mean_error_m": 0.039288428173671605
+        },
+        "thresholds": {
+          "foot_contact_agreement": 0.95,
+          "motion_cosine": 0.995,
+          "relative_temporal_jitter_increase": 1.5
+        },
+        "exit_code": 0,
+        "passed": true
+      },
+      "gate_passed": true
+    },
+    "7": {
+      "torch": {
+        "wall": 8.1,
+        "timing": {
+          "median": 0.93,
+          "min": 0.93,
+          "max": 0.93
+        },
+        "joints_md5": "79f16c21f093",
+        "npz": "/home/user/ort_trial_calib/ARDY-Core-RP-20FPS-Horizon40/gate_v3_gemm/torch_s7.npz"
+      },
+      "ort": {
+        "wall": 8.0,
+        "timing": {
+          "median": 0.39,
+          "min": 0.38,
+          "max": 0.41
+        },
+        "joints_md5": "dbc47cc06317",
+        "npz": "/home/user/ort_trial_calib/ARDY-Core-RP-20FPS-Horizon40/gate_v3_gemm/int8cal_v3_s7.npz"
+      },
+      "compare": {
+        "gate": {
+          "failures": [
+            {
+              "metric": "motion_cosine",
+              "threshold": 0.995,
+              "value": 0.9936425140728715
+            },
+            {
+              "metric": "foot_contact_agreement",
+              "threshold": 0.95,
+              "value": 0.925
+            }
+          ],
+          "passed": false
+        },
+        "metrics": {
+          "candidate_temporal_jitter": 0.007638234667568963,
+          "foot_contact_agreement": 0.925,
+          "joint_max_error_m": 0.32019574544698365,
+          "joint_mean_error_m": 0.15538035569239605,
+          "motion_cosine": 0.9936425140728715,
+          "reference_temporal_jitter": 0.005867909144548344,
+          "relative_temporal_jitter_increase": 0.30169613731415085,
+          "root_final_error_m": 0.20033180093768868,
+          "root_mean_error_m": 0.13643670969922345
+        },
+        "thresholds": {
+          "foot_contact_agreement": 0.95,
+          "motion_cosine": 0.995,
+          "relative_temporal_jitter_increase": 1.5
+        },
+        "exit_code": 1,
+        "passed": false
+      },
+      "gate_passed": false
+    },
+    "99": {
+      "torch": {
+        "wall": 7.6,
+        "timing": {
+          "median": 0.75,
+          "min": 0.75,
+          "max": 0.75
+        },
+        "joints_md5": "3f79b62e9934",
+        "npz": "/home/user/ort_trial_calib/ARDY-Core-RP-20FPS-Horizon40/gate_v3_gemm/torch_s99.npz"
+      },
+      "ort": {
+        "wall": 7.8,
+        "timing": {
+          "median": 0.39,
+          "min": 0.38,
+          "max": 0.4
+        },
+        "joints_md5": "c85d00e137a2",
+        "npz": "/home/user/ort_trial_calib/ARDY-Core-RP-20FPS-Horizon40/gate_v3_gemm/int8cal_v3_s99.npz"
+      },
+      "compare": {
+        "gate": {
+          "failures": [
+            {
+              "metric": "motion_cosine",
+              "threshold": 0.995,
+              "value": 0.99063975517512
+            },
+            {
+              "metric": "foot_contact_agreement",
+              "threshold": 0.95,
+              "value": 0.9375
+            }
+          ],
+          "passed": false
+        },
+        "metrics": {
+          "candidate_temporal_jitter": 0.0066069333074677454,
+          "foot_contact_agreement": 0.9375,
+          "joint_max_error_m": 0.3384016419982875,
+          "joint_mean_error_m": 0.1391518962572861,
+          "motion_cosine": 0.99063975517512,
+          "reference_temporal_jitter": 0.005164406834041381,
+          "relative_temporal_jitter_increase": 0.27932084357062986,
+          "root_final_error_m": 0.2909440576289178,
+          "root_mean_error_m": 0.13329190500216131
+        },
+        "thresholds": {
+          "foot_contact_agreement": 0.95,
+          "motion_cosine": 0.995,
+          "relative_temporal_jitter_increase": 1.5
+        },
+        "exit_code": 1,
+        "passed": false
+      },
+      "gate_passed": false
+    },
+    "2025": {
+      "torch": {
+        "wall": 7.7,
+        "timing": {
+          "median": 0.77,
+          "min": 0.77,
+          "max": 0.77
+        },
+        "joints_md5": "e7c0eb361579",
+        "npz": "/home/user/ort_trial_calib/ARDY-Core-RP-20FPS-Horizon40/gate_v3_gemm/torch_s2025.npz"
+      },
+      "ort": {
+        "wall": 7.9,
+        "timing": {
+          "median": 0.38,
+          "min": 0.37,
+          "max": 0.38
+        },
+        "joints_md5": "9f5995dcbc46",
+        "npz": "/home/user/ort_trial_calib/ARDY-Core-RP-20FPS-Horizon40/gate_v3_gemm/int8cal_v3_s2025.npz"
+      },
+      "compare": {
+        "gate": {
+          "failures": [
+            {
+              "metric": "foot_contact_agreement",
+              "threshold": 0.95,
+              "value": 0.8875
+            },
+            {
+              "metric": "relative_temporal_jitter_increase",
+              "threshold": 1.5,
+              "value": 2.0530663967953218
+            }
+          ],
+          "passed": false
+        },
+        "metrics": {
+          "candidate_temporal_jitter": 0.006885984301188166,
+          "foot_contact_agreement": 0.8875,
+          "joint_max_error_m": 0.1322476588761767,
+          "joint_mean_error_m": 0.047797855437028094,
+          "motion_cosine": 0.9986368672035685,
+          "reference_temporal_jitter": 0.002255432213467778,
+          "relative_temporal_jitter_increase": 2.0530663967953218,
+          "root_final_error_m": 0.06660788368595039,
+          "root_mean_error_m": 0.03166266334576272
+        },
+        "thresholds": {
+          "foot_contact_agreement": 0.95,
+          "motion_cosine": 0.995,
+          "relative_temporal_jitter_increase": 1.5
+        },
+        "exit_code": 1,
+        "passed": false
+      },
+      "gate_passed": false
+    }
+  },
+  "all_pass": false,
+  "int8_s_per_round_median": 0.39
+}

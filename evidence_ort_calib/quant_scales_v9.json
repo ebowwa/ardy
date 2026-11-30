@@ -1,0 +1,972 @@
+{
+  "model": "ARDY-Core-RP-20FPS-Horizon40",
+  "fold": {
+    "model.global_root_hybrid_proj": {
+      "dim": 148,
+      "s_median": 3.1514368057250977,
+      "s_min": 1.6321511268615723,
+      "s_max": 4.82994270324707,
+      "s_max_over_median": 1.5326160192489624
+    },
+    "model.global_root_hybrid_constraints_proj": {
+      "dim": 2768,
+      "s_median": 5.927421079832129e-05,
+      "s_min": 5.927421079832129e-05,
+      "s_max": 0.0037935494910925627,
+      "s_max_over_median": 64.0
+    },
+    "model.local_root_hybrid_proj": {
+      "dim": 144,
+      "s_median": 3.052288055419922,
+      "s_min": 0.7381251454353333,
+      "s_max": 4.505570888519287,
+      "s_max_over_median": 1.4761289358139038
+    },
+    "model.local_root_hybrid_constraints_proj": {
+      "dim": 2764,
+      "s_median": 5.598583447863348e-05,
+      "s_min": 5.598583447863348e-05,
+      "s_max": 0.0035830934066325426,
+      "s_max_over_median": 64.0
+    },
+    "model.future_constraints_proj": {
+      "dim": 2640,
+      "s_median": 5.708761455025524e-05,
+      "s_min": 5.708761455025524e-05,
+      "s_max": 0.0036536073312163353,
+      "s_max_over_median": 64.0
+    },
+    "model.root_model.embed_text": {
+      "dim": 4096,
+      "s_median": 2.465193028911017e-05,
+      "s_min": 2.465193028911017e-05,
+      "s_max": 2.465193028911017e-05,
+      "s_max_over_median": 1.0
+    },
+    "model.root_model.embed_timestep.time_embed.0": {
+      "dim": 1024,
+      "s_median": 1.5547243356704712,
+      "s_min": 0.024292567744851112,
+      "s_max": 1.8090732097625732,
+      "s_max_over_median": 1.1635974645614624
+    },
+    "model.root_model.embed_timestep.time_embed.2": {
+      "dim": 1024,
+      "s_median": 0.08572006970643997,
+      "s_min": 0.0013393760891631246,
+      "s_max": 5.486084461212158,
+      "s_max_over_median": 64.0
+    },
+    "model.root_model.output_linear": {
+      "dim": 1024,
+      "s_median": 0.1434992104768753,
+      "s_min": 0.05846516042947769,
+      "s_max": 9.18394947052002,
+      "s_max_over_median": 64.0
+    },
+    "model.root_model.linear_first_heading_angle": {
+      "dim": 2,
+      "s_median": 0.7259597778320312,
+      "s_min": 0.483978271484375,
+      "s_max": 0.9679412841796875,
+      "s_max_over_median": 1.3333263397216797
+    },
+    "model.root_model.seqTransEncoder.layers.0.self_attn.out_proj": {
+      "dim": 1024,
+      "s_median": 1.1983096599578857,
+      "s_min": 0.20230944454669952,
+      "s_max": 8.157439231872559,
+      "s_max_over_median": 6.807455062866211
+    },
+    "model.root_model.seqTransEncoder.layers.0.linear1": {
+      "dim": 1024,
+      "s_median": 2.120129108428955,
+      "s_min": 1.167195200920105,
+      "s_max": 21.788442611694336,
+      "s_max_over_median": 10.276941299438477
+    },
+    "model.root_model.seqTransEncoder.layers.0.linear2": {
+      "dim": 2048,
+      "s_median": 0.8885363340377808,
+      "s_min": 0.12879975140094757,
+      "s_max": 6.94565486907959,
+      "s_max_over_median": 7.816962242126465
+    },
+    "model.root_model.seqTransEncoder.layers.1.self_attn.out_proj": {
+      "dim": 1024,
+      "s_median": 1.1328613758087158,
+      "s_min": 0.41834282875061035,
+      "s_max": 3.9480855464935303,
+      "s_max_over_median": 3.485056161880493
+    },
+    "model.root_model.seqTransEncoder.layers.1.linear1": {
+      "dim": 1024,
+      "s_median": 1.706266164779663,
+      "s_min": 1.1132022142410278,
+      "s_max": 25.218801498413086,
+      "s_max_over_median": 14.780110359191895
+    },
+    "model.root_model.seqTransEncoder.layers.1.linear2": {
+      "dim": 2048,
+      "s_median": 1.1028332710266113,
+      "s_min": 0.1610725224018097,
+      "s_max": 5.295322895050049,
+      "s_max_over_median": 4.801562309265137
+    },
+    "model.root_model.seqTransEncoder.layers.2.self_attn.out_proj": {
+      "dim": 1024,
+      "s_median": 1.5329774618148804,
+      "s_min": 0.5559267997741699,
+      "s_max": 4.610077381134033,
+      "s_max_over_median": 3.007270097732544
+    },
+    "model.root_model.seqTransEncoder.layers.2.linear1": {
+      "dim": 1024,
+      "s_median": 1.8124725818634033,
+      "s_min": 1.1045708656311035,
+      "s_max": 25.00156593322754,
+      "s_max_over_median": 13.79417610168457
+    },
+    "model.root_model.seqTransEncoder.layers.2.linear2": {
+      "dim": 2048,
+      "s_median": 1.330756664276123,
+      "s_min": 0.020793072879314423,
+      "s_max": 5.225043773651123,
+      "s_max_over_median": 3.926370620727539
+    },
+    "model.root_model.seqTransEncoder.layers.3.self_attn.out_proj": {
+      "dim": 1024,
+      "s_median": 1.8056254386901855,
+      "s_min": 0.8380028009414673,
+      "s_max": 4.514598369598389,
+      "s_max_over_median": 2.500296115875244
+    },
+    "model.root_model.seqTransEncoder.layers.3.linear1": {
+      "dim": 1024,
+      "s_median": 1.8595845699310303,
+      "s_min": 1.235795497894287,
+      "s_max": 23.38666343688965,
+      "s_max_over_median": 12.57628345489502
+    },
+    "model.root_model.seqTransEncoder.layers.3.linear2": {
+      "dim": 2048,
+      "s_median": 1.2386443614959717,
+      "s_min": 0.019353818148374557,
+      "s_max": 4.8130316734313965,
+      "s_max_over_median": 3.885725259780884
+    },
+    "model.root_model.seqTransEncoder.layers.4.self_attn.out_proj": {
+      "dim": 1024,
+      "s_median": 1.7658369541168213,
+      "s_min": 0.9189796447753906,
+      "s_max": 4.694514751434326,
+      "s_max_over_median": 2.6585211753845215
+    },
+    "model.root_model.seqTransEncoder.layers.4.linear1": {
+      "dim": 1024,
+      "s_median": 1.8601844310760498,
+      "s_min": 1.2782726287841797,
+      "s_max": 18.5761661529541,
+      "s_max_over_median": 9.98619556427002
+    },
+    "model.root_model.seqTransEncoder.layers.4.linear2": {
+      "dim": 2048,
+      "s_median": 1.1902401447296143,
+      "s_min": 0.018597502261400223,
+      "s_max": 5.098971366882324,
+      "s_max_over_median": 4.283985137939453
+    },
+    "model.root_model.seqTransEncoder.layers.5.self_attn.out_proj": {
+      "dim": 1024,
+      "s_median": 2.157644271850586,
+      "s_min": 1.0632059574127197,
+      "s_max": 6.372737884521484,
+      "s_max_over_median": 2.9535627365112305
+    },
+    "model.root_model.seqTransEncoder.layers.5.linear1": {
+      "dim": 1024,
+      "s_median": 1.4094010591506958,
+      "s_min": 0.9458209872245789,
+      "s_max": 22.68599510192871,
+      "s_max_over_median": 16.096195220947266
+    },
+    "model.root_model.seqTransEncoder.layers.5.linear2": {
+      "dim": 2048,
+      "s_median": 0.8518082499504089,
+      "s_min": 0.01330950390547514,
+      "s_max": 4.706117630004883,
+      "s_max_over_median": 5.524855613708496
+    },
+    "model.root_model.seqTransEncoder.layers.6.self_attn.out_proj": {
+      "dim": 1024,
+      "s_median": 1.4587205648422241,
+      "s_min": 0.5482221245765686,
+      "s_max": 6.057064056396484,
+      "s_max_over_median": 4.152312755584717
+    },
+    "model.root_model.seqTransEncoder.layers.6.linear1": {
+      "dim": 1024,
+      "s_median": 0.9767481088638306,
+      "s_min": 0.46931642293930054,
+      "s_max": 25.545543670654297,
+      "s_max_over_median": 26.15366554260254
+    },
+    "model.root_model.seqTransEncoder.layers.6.linear2": {
+      "dim": 2048,
+      "s_median": 0.38846084475517273,
+      "s_min": 0.006069134920835495,
+      "s_max": 7.419422626495361,
+      "s_max_over_median": 19.099538803100586
+    },
+    "model.root_model.seqTransEncoder.layers.7.self_attn.out_proj": {
+      "dim": 1024,
+      "s_median": 0.5123604536056519,
+      "s_min": 0.1994287222623825,
+      "s_max": 6.679798126220703,
+      "s_max_over_median": 13.037302017211914
+    },
+    "model.root_model.seqTransEncoder.layers.7.linear1": {
+      "dim": 1024,
+      "s_median": 0.44311797618865967,
+      "s_min": 0.1458035409450531,
+      "s_max": 23.923282623291016,
+      "s_max_over_median": 53.98851776123047
+    },
+    "model.root_model.seqTransEncoder.layers.7.linear2": {
+      "dim": 2048,
+      "s_median": 0.08603143692016602,
+      "s_min": 0.0013441713526844978,
+      "s_max": 1.937773585319519,
+      "s_max_over_median": 22.524017333984375
+    },
+    "model.body_model.embed_text": {
+      "dim": 4096,
+      "s_median": 2.4247316105174832e-05,
+      "s_min": 2.4247316105174832e-05,
+      "s_max": 2.4247316105174832e-05,
+      "s_max_over_median": 1.0
+    },
+    "model.body_model.embed_timestep.time_embed.0": {
+      "dim": 1024,
+      "s_median": 1.5043516159057617,
+      "s_min": 0.023505493998527527,
+      "s_max": 1.740787148475647,
+      "s_max_over_median": 1.157167673110962
+    },
+    "model.body_model.embed_timestep.time_embed.2": {
+      "dim": 1024,
+      "s_median": 0.04079782962799072,
+      "s_min": 0.000637466087937355,
+      "s_max": 2.6110610961914062,
+      "s_max_over_median": 64.0
+    },
+    "model.body_model.output_linear": {
+      "dim": 1024,
+      "s_median": 1.4944905042648315,
+      "s_min": 0.9168199896812439,
+      "s_max": 20.297313690185547,
+      "s_max_over_median": 13.581426620483398
+    },
+    "model.body_model.linear_first_heading_angle": {
+      "dim": 2,
+      "s_median": 0.7649470567703247,
+      "s_min": 0.5099701285362244,
+      "s_max": 1.0199239253997803,
+      "s_max_over_median": 1.3333262205123901
+    },
+    "model.body_model.seqTransEncoder.layers.0.self_attn.out_proj": {
+      "dim": 1024,
+      "s_median": 1.0690397024154663,
+      "s_min": 0.2033155858516693,
+      "s_max": 6.268975257873535,
+      "s_max_over_median": 5.8641180992126465
+    },
+    "model.body_model.seqTransEncoder.layers.0.linear1": {
+      "dim": 1024,
+      "s_median": 2.1164114475250244,
+      "s_min": 1.212977409362793,
+      "s_max": 16.244638442993164,
+      "s_max_over_median": 7.675557613372803
+    },
+    "model.body_model.seqTransEncoder.layers.0.linear2": {
+      "dim": 2048,
+      "s_median": 0.5996780395507812,
+      "s_min": 0.20860420167446136,
+      "s_max": 20.39548683166504,
+      "s_max_over_median": 34.01072692871094
+    },
+    "model.body_model.seqTransEncoder.layers.1.self_attn.out_proj": {
+      "dim": 1024,
+      "s_median": 1.205639123916626,
+      "s_min": 0.3508182168006897,
+      "s_max": 3.202846050262451,
+      "s_max_over_median": 2.6565544605255127
+    },
+    "model.body_model.seqTransEncoder.layers.1.linear1": {
+      "dim": 1024,
+      "s_median": 1.6724398136138916,
+      "s_min": 1.1140823364257812,
+      "s_max": 24.530216217041016,
+      "s_max_over_median": 14.66732406616211
+    },
+    "model.body_model.seqTransEncoder.layers.1.linear2": {
+      "dim": 2048,
+      "s_median": 1.123142957687378,
+      "s_min": 0.2592528164386749,
+      "s_max": 8.997949600219727,
+      "s_max_over_median": 8.011402130126953
+    },
+    "model.body_model.seqTransEncoder.layers.2.self_attn.out_proj": {
+      "dim": 1024,
+      "s_median": 1.222320318222046,
+      "s_min": 0.496254026889801,
+      "s_max": 3.207014560699463,
+      "s_max_over_median": 2.6237103939056396
+    },
+    "model.body_model.seqTransEncoder.layers.2.linear1": {
+      "dim": 1024,
+      "s_median": 1.6447746753692627,
+      "s_min": 1.1381347179412842,
+      "s_max": 21.983509063720703,
+      "s_max_over_median": 13.365666389465332
+    },
+    "model.body_model.seqTransEncoder.layers.2.linear2": {
+      "dim": 2048,
+      "s_median": 1.347815990447998,
+      "s_min": 0.27960658073425293,
+      "s_max": 9.710238456726074,
+      "s_max_over_median": 7.2044243812561035
+    },
+    "model.body_model.seqTransEncoder.layers.3.self_attn.out_proj": {
+      "dim": 1024,
+      "s_median": 1.4410357475280762,
+      "s_min": 0.5393115282058716,
+      "s_max": 2.94832181930542,
+      "s_max_over_median": 2.045974016189575
+    },
+    "model.body_model.seqTransEncoder.layers.3.linear1": {
+      "dim": 1024,
+      "s_median": 1.7270441055297852,
+      "s_min": 1.1097209453582764,
+      "s_max": 22.53093147277832,
+      "s_max_over_median": 13.045949935913086
+    },
+    "model.body_model.seqTransEncoder.layers.3.linear2": {
+      "dim": 2048,
+      "s_median": 1.3730974197387695,
+      "s_min": 0.30820828676223755,
+      "s_max": 4.400351524353027,
+      "s_max_over_median": 3.2046899795532227
+    },
+    "model.body_model.seqTransEncoder.layers.4.self_attn.out_proj": {
+      "dim": 1024,
+      "s_median": 1.6880156993865967,
+      "s_min": 0.7971616983413696,
+      "s_max": 3.388638734817505,
+      "s_max_over_median": 2.0074687004089355
+    },
+    "model.body_model.seqTransEncoder.layers.4.linear1": {
+      "dim": 1024,
+      "s_median": 1.7509334087371826,
+      "s_min": 1.1395436525344849,
+      "s_max": 22.05861473083496,
+      "s_max_over_median": 12.5982027053833
+    },
+    "model.body_model.seqTransEncoder.layers.4.linear2": {
+      "dim": 2048,
+      "s_median": 1.4347193241119385,
+      "s_min": 0.30651360750198364,
+      "s_max": 6.486899375915527,
+      "s_max_over_median": 4.521371841430664
+    },
+    "model.body_model.seqTransEncoder.layers.5.self_attn.out_proj": {
+      "dim": 1024,
+      "s_median": 1.660144567489624,
+      "s_min": 0.7448295950889587,
+      "s_max": 4.919796943664551,
+      "s_max_over_median": 2.963474988937378
+    },
+    "model.body_model.seqTransEncoder.layers.5.linear1": {
+      "dim": 1024,
+      "s_median": 1.675104022026062,
+      "s_min": 1.1662052869796753,
+      "s_max": 16.987422943115234,
+      "s_max_over_median": 10.141115188598633
+    },
+    "model.body_model.seqTransEncoder.layers.5.linear2": {
+      "dim": 2048,
+      "s_median": 1.4936552047729492,
+      "s_min": 0.3093758523464203,
+      "s_max": 8.455500602722168,
+      "s_max_over_median": 5.660945415496826
+    },
+    "model.body_model.seqTransEncoder.layers.6.self_attn.out_proj": {
+      "dim": 1024,
+      "s_median": 2.131248712539673,
+      "s_min": 0.9239984154701233,
+      "s_max": 5.12593412399292,
+      "s_max_over_median": 2.4051318168640137
+    },
+    "model.body_model.seqTransEncoder.layers.6.linear1": {
+      "dim": 1024,
+      "s_median": 1.1313421726226807,
+      "s_min": 0.7083629369735718,
+      "s_max": 16.451120376586914,
+      "s_max_over_median": 14.541241645812988
+    },
+    "model.body_model.seqTransEncoder.layers.6.linear2": {
+      "dim": 2048,
+      "s_median": 1.1517064571380615,
+      "s_min": 0.3105326294898987,
+      "s_max": 8.073014259338379,
+      "s_max_over_median": 7.009611129760742
+    },
+    "model.body_model.seqTransEncoder.layers.7.self_attn.out_proj": {
+      "dim": 1024,
+      "s_median": 1.80987548828125,
+      "s_min": 0.5857483148574829,
+      "s_max": 5.559433460235596,
+      "s_max_over_median": 3.0717215538024902
+    },
+    "model.body_model.seqTransEncoder.layers.7.linear1": {
+      "dim": 1024,
+      "s_median": 0.8648497462272644,
+      "s_min": 0.47789329290390015,
+      "s_max": 16.002206802368164,
+      "s_max_over_median": 18.50287437438965
+    },
+    "model.body_model.seqTransEncoder.layers.7.linear2": {
+      "dim": 2048,
+      "s_median": 0.41112804412841797,
+      "s_min": 0.2486766278743744,
+      "s_max": 5.385300159454346,
+      "s_max_over_median": 13.098838806152344
+    },
+    "model.root_model.seqTransEncoder.layers.0.qkv": {
+      "dim": 1024,
+      "s_median": 2.8045718669891357,
+      "s_min": 1.2935463190078735,
+      "s_max": 4.521971702575684,
+      "s_max_over_median": 1.612357258796692
+    },
+    "model.root_model.seqTransEncoder.layers.1.qkv": {
+      "dim": 1024,
+      "s_median": 1.6956760883331299,
+      "s_min": 1.0925041437149048,
+      "s_max": 15.976022720336914,
+      "s_max_over_median": 9.421624183654785
+    },
+    "model.root_model.seqTransEncoder.layers.2.qkv": {
+      "dim": 1024,
+      "s_median": 1.830116868019104,
+      "s_min": 1.1956052780151367,
+      "s_max": 20.658187866210938,
+      "s_max_over_median": 11.287906646728516
+    },
+    "model.root_model.seqTransEncoder.layers.3.qkv": {
+      "dim": 1024,
+      "s_median": 1.8706566095352173,
+      "s_min": 1.2302651405334473,
+      "s_max": 21.4798641204834,
+      "s_max_over_median": 11.482526779174805
+    },
+    "model.root_model.seqTransEncoder.layers.4.qkv": {
+      "dim": 1024,
+      "s_median": 2.0126590728759766,
+      "s_min": 1.3968446254730225,
+      "s_max": 20.235376358032227,
+      "s_max_over_median": 10.05405044555664
+    },
+    "model.root_model.seqTransEncoder.layers.5.qkv": {
+      "dim": 1024,
+      "s_median": 1.9725804328918457,
+      "s_min": 1.2277607917785645,
+      "s_max": 18.808198928833008,
+      "s_max_over_median": 9.534819602966309
+    },
+    "model.root_model.seqTransEncoder.layers.6.qkv": {
+      "dim": 1024,
+      "s_median": 1.375386357307434,
+      "s_min": 0.7593461871147156,
+      "s_max": 21.432701110839844,
+      "s_max_over_median": 15.583040237426758
+    },
+    "model.root_model.seqTransEncoder.layers.7.qkv": {
+      "dim": 1024,
+      "s_median": 1.277604579925537,
+      "s_min": 0.3348711431026459,
+      "s_max": 15.077574729919434,
+      "s_max_over_median": 11.801441192626953
+    },
+    "model.body_model.seqTransEncoder.layers.0.qkv": {
+      "dim": 1024,
+      "s_median": 2.21634578704834,
+      "s_min": 0.8793214559555054,
+      "s_max": 4.361836910247803,
+      "s_max_over_median": 1.9680308103561401
+    },
+    "model.body_model.seqTransEncoder.layers.1.qkv": {
+      "dim": 1024,
+      "s_median": 1.8274621963500977,
+      "s_min": 1.2400212287902832,
+      "s_max": 20.17616081237793,
+      "s_max_over_median": 11.040534973144531
+    },
+    "model.body_model.seqTransEncoder.layers.2.qkv": {
+      "dim": 1024,
+      "s_median": 1.9200711250305176,
+      "s_min": 1.329506516456604,
+      "s_max": 22.103788375854492,
+      "s_max_over_median": 11.511962890625
+    },
+    "model.body_model.seqTransEncoder.layers.3.qkv": {
+      "dim": 1024,
+      "s_median": 1.944941759109497,
+      "s_min": 1.3401145935058594,
+      "s_max": 21.809864044189453,
+      "s_max_over_median": 11.21363353729248
+    },
+    "model.body_model.seqTransEncoder.layers.4.qkv": {
+      "dim": 1024,
+      "s_median": 2.0441927909851074,
+      "s_min": 1.4737064838409424,
+      "s_max": 18.572490692138672,
+      "s_max_over_median": 9.085488319396973
+    },
+    "model.body_model.seqTransEncoder.layers.5.qkv": {
+      "dim": 1024,
+      "s_median": 2.138033390045166,
+      "s_min": 1.4577903747558594,
+      "s_max": 14.15501880645752,
+      "s_max_over_median": 6.620578765869141
+    },
+    "model.body_model.seqTransEncoder.layers.6.qkv": {
+      "dim": 1024,
+      "s_median": 2.1353797912597656,
+      "s_min": 1.4005107879638672,
+      "s_max": 15.170648574829102,
+      "s_max_over_median": 7.104426383972168
+    },
+    "model.body_model.seqTransEncoder.layers.7.qkv": {
+      "dim": 1024,
+      "s_median": 1.89457368850708,
+      "s_min": 1.1733708381652832,
+      "s_max": 16.279630661010742,
+      "s_max_over_median": 8.592766761779785
+    }
+  },
+  "alpha": 0.8,
+  "act": "uint8",
+  "per_channel_weights": true,
+  "act_percentile": null,
+  "fp32_attention": true,
+  "include_output_qdq": false,
+  "excluded_sites_regex": null,
+  "include_only_sites_regex": "qkv|linear1|linear2",
+  "nodes_kept_fp32": [],
+  "node_to_site_map": {
+    "/model/global_root_hybrid_constraints_proj/Gemm": "model.global_root_hybrid_constraints_proj",
+    "/model/global_root_hybrid_proj/Gemm": "model.global_root_hybrid_proj",
+    "/model/future_constraints_proj/Gemm": "model.future_constraints_proj",
+    "/model/root_model/embed_text/Gemm": "model.root_model.embed_text",
+    "/model/root_model/embed_timestep/time_embed/time_embed.0/Gemm": "model.root_model.embed_timestep.time_embed.0",
+    "/model/root_model/embed_timestep/time_embed/time_embed.2/Gemm": "model.root_model.embed_timestep.time_embed.2",
+    "/model/root_model/linear_first_heading_angle/Gemm": "model.root_model.linear_first_heading_angle",
+    "/model/root_model/seqTransEncoder/layers.0/Gemm": "model.root_model.seqTransEncoder.layers.0.qkv",
+    "/model/root_model/seqTransEncoder/layers.0/out_proj/Gemm": "model.root_model.seqTransEncoder.layers.0.self_attn.out_proj",
+    "/model/root_model/seqTransEncoder/layers.0/linear1/Gemm": "model.root_model.seqTransEncoder.layers.0.linear1",
+    "/model/root_model/seqTransEncoder/layers.0/linear2/Gemm": "model.root_model.seqTransEncoder.layers.0.linear2",
+    "/model/root_model/seqTransEncoder/layers.1/Gemm": "model.root_model.seqTransEncoder.layers.1.qkv",
+    "/model/root_model/seqTransEncoder/layers.1/out_proj/Gemm": "model.root_model.seqTransEncoder.layers.1.self_attn.out_proj",
+    "/model/root_model/seqTransEncoder/layers.1/linear1/Gemm": "model.root_model.seqTransEncoder.layers.1.linear1",
+    "/model/root_model/seqTransEncoder/layers.1/linear2/Gemm": "model.root_model.seqTransEncoder.layers.1.linear2",
+    "/model/root_model/seqTransEncoder/layers.2/Gemm": "model.root_model.seqTransEncoder.layers.2.qkv",
+    "/model/root_model/seqTransEncoder/layers.2/out_proj/Gemm": "model.root_model.seqTransEncoder.layers.2.self_attn.out_proj",
+    "/model/root_model/seqTransEncoder/layers.2/linear1/Gemm": "model.root_model.seqTransEncoder.layers.2.linear1",
+    "/model/root_model/seqTransEncoder/layers.2/linear2/Gemm": "model.root_model.seqTransEncoder.layers.2.linear2",
+    "/model/root_model/seqTransEncoder/layers.3/Gemm": "model.root_model.seqTransEncoder.layers.3.qkv",
+    "/model/root_model/seqTransEncoder/layers.3/out_proj/Gemm": "model.root_model.seqTransEncoder.layers.3.self_attn.out_proj",
+    "/model/root_model/seqTransEncoder/layers.3/linear1/Gemm": "model.root_model.seqTransEncoder.layers.3.linear1",
+    "/model/root_model/seqTransEncoder/layers.3/linear2/Gemm": "model.root_model.seqTransEncoder.layers.3.linear2",
+    "/model/root_model/seqTransEncoder/layers.4/Gemm": "model.root_model.seqTransEncoder.layers.4.qkv",
+    "/model/root_model/seqTransEncoder/layers.4/out_proj/Gemm": "model.root_model.seqTransEncoder.layers.4.self_attn.out_proj",
+    "/model/root_model/seqTransEncoder/layers.4/linear1/Gemm": "model.root_model.seqTransEncoder.layers.4.linear1",
+    "/model/root_model/seqTransEncoder/layers.4/linear2/Gemm": "model.root_model.seqTransEncoder.layers.4.linear2",
+    "/model/root_model/seqTransEncoder/layers.5/Gemm": "model.root_model.seqTransEncoder.layers.5.qkv",
+    "/model/root_model/seqTransEncoder/layers.5/out_proj/Gemm": "model.root_model.seqTransEncoder.layers.5.self_attn.out_proj",
+    "/model/root_model/seqTransEncoder/layers.5/linear1/Gemm": "model.root_model.seqTransEncoder.layers.5.linear1",
+    "/model/root_model/seqTransEncoder/layers.5/linear2/Gemm": "model.root_model.seqTransEncoder.layers.5.linear2",
+    "/model/root_model/seqTransEncoder/layers.6/Gemm": "model.root_model.seqTransEncoder.layers.6.qkv",
+    "/model/root_model/seqTransEncoder/layers.6/out_proj/Gemm": "model.root_model.seqTransEncoder.layers.6.self_attn.out_proj",
+    "/model/root_model/seqTransEncoder/layers.6/linear1/Gemm": "model.root_model.seqTransEncoder.layers.6.linear1",
+    "/model/root_model/seqTransEncoder/layers.6/linear2/Gemm": "model.root_model.seqTransEncoder.layers.6.linear2",
+    "/model/root_model/seqTransEncoder/layers.7/Gemm": "model.root_model.seqTransEncoder.layers.7.qkv",
+    "/model/root_model/seqTransEncoder/layers.7/out_proj/Gemm": "model.root_model.seqTransEncoder.layers.7.self_attn.out_proj",
+    "/model/root_model/seqTransEncoder/layers.7/linear1/Gemm": "model.root_model.seqTransEncoder.layers.7.linear1",
+    "/model/root_model/seqTransEncoder/layers.7/linear2/Gemm": "model.root_model.seqTransEncoder.layers.7.linear2",
+    "/model/root_model/output_linear/Gemm": "model.root_model.output_linear",
+    "/model/local_root_hybrid_constraints_proj/Gemm": "model.local_root_hybrid_constraints_proj",
+    "/model/local_root_hybrid_proj/Gemm": "model.local_root_hybrid_proj",
+    "/model/body_model/embed_text/Gemm": "model.body_model.embed_text",
+    "/model/body_model/embed_timestep/time_embed/time_embed.0/Gemm": "model.body_model.embed_timestep.time_embed.0",
+    "/model/body_model/embed_timestep/time_embed/time_embed.2/Gemm": "model.body_model.embed_timestep.time_embed.2",
+    "/model/body_model/linear_first_heading_angle/Gemm": "model.body_model.linear_first_heading_angle",
+    "/model/body_model/seqTransEncoder/layers.0/Gemm": "model.body_model.seqTransEncoder.layers.0.qkv",
+    "/model/body_model/seqTransEncoder/layers.0/out_proj/Gemm": "model.body_model.seqTransEncoder.layers.0.self_attn.out_proj",
+    "/model/body_model/seqTransEncoder/layers.0/linear1/Gemm": "model.body_model.seqTransEncoder.layers.0.linear1",
+    "/model/body_model/seqTransEncoder/layers.0/linear2/Gemm": "model.body_model.seqTransEncoder.layers.0.linear2",
+    "/model/body_model/seqTransEncoder/layers.1/Gemm": "model.body_model.seqTransEncoder.layers.1.qkv",
+    "/model/body_model/seqTransEncoder/layers.1/out_proj/Gemm": "model.body_model.seqTransEncoder.layers.1.self_attn.out_proj",
+    "/model/body_model/seqTransEncoder/layers.1/linear1/Gemm": "model.body_model.seqTransEncoder.layers.1.linear1",
+    "/model/body_model/seqTransEncoder/layers.1/linear2/Gemm": "model.body_model.seqTransEncoder.layers.1.linear2",
+    "/model/body_model/seqTransEncoder/layers.2/Gemm": "model.body_model.seqTransEncoder.layers.2.qkv",
+    "/model/body_model/seqTransEncoder/layers.2/out_proj/Gemm": "model.body_model.seqTransEncoder.layers.2.self_attn.out_proj",
+    "/model/body_model/seqTransEncoder/layers.2/linear1/Gemm": "model.body_model.seqTransEncoder.layers.2.linear1",
+    "/model/body_model/seqTransEncoder/layers.2/linear2/Gemm": "model.body_model.seqTransEncoder.layers.2.linear2",
+    "/model/body_model/seqTransEncoder/layers.3/Gemm": "model.body_model.seqTransEncoder.layers.3.qkv",
+    "/model/body_model/seqTransEncoder/layers.3/out_proj/Gemm": "model.body_model.seqTransEncoder.layers.3.self_attn.out_proj",
+    "/model/body_model/seqTransEncoder/layers.3/linear1/Gemm": "model.body_model.seqTransEncoder.layers.3.linear1",
+    "/model/body_model/seqTransEncoder/layers.3/linear2/Gemm": "model.body_model.seqTransEncoder.layers.3.linear2",
+    "/model/body_model/seqTransEncoder/layers.4/Gemm": "model.body_model.seqTransEncoder.layers.4.qkv",
+    "/model/body_model/seqTransEncoder/layers.4/out_proj/Gemm": "model.body_model.seqTransEncoder.layers.4.self_attn.out_proj",
+    "/model/body_model/seqTransEncoder/layers.4/linear1/Gemm": "model.body_model.seqTransEncoder.layers.4.linear1",
+    "/model/body_model/seqTransEncoder/layers.4/linear2/Gemm": "model.body_model.seqTransEncoder.layers.4.linear2",
+    "/model/body_model/seqTransEncoder/layers.5/Gemm": "model.body_model.seqTransEncoder.layers.5.qkv",
+    "/model/body_model/seqTransEncoder/layers.5/out_proj/Gemm": "model.body_model.seqTransEncoder.layers.5.self_attn.out_proj",
+    "/model/body_model/seqTransEncoder/layers.5/linear1/Gemm": "model.body_model.seqTransEncoder.layers.5.linear1",
+    "/model/body_model/seqTransEncoder/layers.5/linear2/Gemm": "model.body_model.seqTransEncoder.layers.5.linear2",
+    "/model/body_model/seqTransEncoder/layers.6/Gemm": "model.body_model.seqTransEncoder.layers.6.qkv",
+    "/model/body_model/seqTransEncoder/layers.6/out_proj/Gemm": "model.body_model.seqTransEncoder.layers.6.self_attn.out_proj",
+    "/model/body_model/seqTransEncoder/layers.6/linear1/Gemm": "model.body_model.seqTransEncoder.layers.6.linear1",
+    "/model/body_model/seqTransEncoder/layers.6/linear2/Gemm": "model.body_model.seqTransEncoder.layers.6.linear2",
+    "/model/body_model/seqTransEncoder/layers.7/Gemm": "model.body_model.seqTransEncoder.layers.7.qkv",
+    "/model/body_model/seqTransEncoder/layers.7/out_proj/Gemm": "model.body_model.seqTransEncoder.layers.7.self_attn.out_proj",
+    "/model/body_model/seqTransEncoder/layers.7/linear1/Gemm": "model.body_model.seqTransEncoder.layers.7.linear1",
+    "/model/body_model/seqTransEncoder/layers.7/linear2/Gemm": "model.body_model.seqTransEncoder.layers.7.linear2",
+    "/model/body_model/output_linear/Gemm": "model.body_model.output_linear"
+  },
+  "num_quantize_linear": 48,
+  "scales": [
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.0/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.0/Div_output_0",
+      "scale": 0.006859473418444395,
+      "zero_point": 122.0
+    },
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.0/linear1/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.0/linear1/Div_output_0",
+      "scale": 0.008611324243247509,
+      "zero_point": 133.0
+    },
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.0/linear2/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.0/linear2/Div_output_0",
+      "scale": 0.008740170858800411,
+      "zero_point": 67.0
+    },
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.1/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.1/Div_output_0",
+      "scale": 0.009351343847811222,
+      "zero_point": 122.0
+    },
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.1/linear1/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.1/linear1/Div_output_0",
+      "scale": 0.009063350968062878,
+      "zero_point": 124.0
+    },
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.1/linear2/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.1/linear2/Div_output_0",
+      "scale": 0.007087537087500095,
+      "zero_point": 83.0
+    },
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.2/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.2/Div_output_0",
+      "scale": 0.008882119320333004,
+      "zero_point": 126.0
+    },
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.2/linear1/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.2/linear1/Div_output_0",
+      "scale": 0.008839559741318226,
+      "zero_point": 122.0
+    },
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.2/linear2/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.2/linear2/Div_output_0",
+      "scale": 0.006665889173746109,
+      "zero_point": 83.0
+    },
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.3/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.3/Div_output_0",
+      "scale": 0.009033330716192722,
+      "zero_point": 119.0
+    },
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.3/linear1/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.3/linear1/Div_output_0",
+      "scale": 0.008801796473562717,
+      "zero_point": 128.0
+    },
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.3/linear2/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.3/linear2/Div_output_0",
+      "scale": 0.006661428138613701,
+      "zero_point": 90.0
+    },
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.4/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.4/Div_output_0",
+      "scale": 0.009313595481216908,
+      "zero_point": 124.0
+    },
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.4/linear1/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.4/linear1/Div_output_0",
+      "scale": 0.009452085010707378,
+      "zero_point": 126.0
+    },
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.4/linear2/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.4/linear2/Div_output_0",
+      "scale": 0.00571270938962698,
+      "zero_point": 92.0
+    },
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.5/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.5/Div_output_0",
+      "scale": 0.010045398958027363,
+      "zero_point": 133.0
+    },
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.5/linear1/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.5/linear1/Div_output_0",
+      "scale": 0.00954513531178236,
+      "zero_point": 137.0
+    },
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.5/linear2/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.5/linear2/Div_output_0",
+      "scale": 0.0060799033381044865,
+      "zero_point": 86.0
+    },
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.6/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.6/Div_output_0",
+      "scale": 0.0099683478474617,
+      "zero_point": 145.0
+    },
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.6/linear1/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.6/linear1/Div_output_0",
+      "scale": 0.008558512665331364,
+      "zero_point": 151.0
+    },
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.6/linear2/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.6/linear2/Div_output_0",
+      "scale": 0.006049724295735359,
+      "zero_point": 96.0
+    },
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.7/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.7/Div_output_0",
+      "scale": 0.015001782216131687,
+      "zero_point": 155.0
+    },
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.7/linear1/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.7/linear1/Div_output_0",
+      "scale": 0.009362464770674706,
+      "zero_point": 171.0
+    },
+    {
+      "node": "/model/root_model/seqTransEncoder/layers.7/linear2/Div_output_0_QuantizeLinear",
+      "tensor": "/model/root_model/seqTransEncoder/layers.7/linear2/Div_output_0",
+      "scale": 0.0052645644173026085,
+      "zero_point": 104.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.0/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.0/Div_output_0",
+      "scale": 0.006971471477299929,
+      "zero_point": 124.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.0/linear1/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.0/linear1/Div_output_0",
+      "scale": 0.009129974991083145,
+      "zero_point": 128.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.0/linear2/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.0/linear2/Div_output_0",
+      "scale": 0.011344227939844131,
+      "zero_point": 54.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.1/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.1/Div_output_0",
+      "scale": 0.00928427092730999,
+      "zero_point": 126.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.1/linear1/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.1/linear1/Div_output_0",
+      "scale": 0.01046296488493681,
+      "zero_point": 136.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.1/linear2/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.1/linear2/Div_output_0",
+      "scale": 0.00978129543364048,
+      "zero_point": 57.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.2/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.2/Div_output_0",
+      "scale": 0.009547699242830276,
+      "zero_point": 123.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.2/linear1/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.2/linear1/Div_output_0",
+      "scale": 0.010407916270196438,
+      "zero_point": 146.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.2/linear2/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.2/linear2/Div_output_0",
+      "scale": 0.01016530767083168,
+      "zero_point": 60.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.3/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.3/Div_output_0",
+      "scale": 0.009415858425199986,
+      "zero_point": 126.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.3/linear1/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.3/linear1/Div_output_0",
+      "scale": 0.009713087230920792,
+      "zero_point": 139.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.3/linear2/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.3/linear2/Div_output_0",
+      "scale": 0.0068853264674544334,
+      "zero_point": 80.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.4/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.4/Div_output_0",
+      "scale": 0.009492766112089157,
+      "zero_point": 122.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.4/linear1/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.4/linear1/Div_output_0",
+      "scale": 0.0092814601957798,
+      "zero_point": 137.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.4/linear2/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.4/linear2/Div_output_0",
+      "scale": 0.007554571144282818,
+      "zero_point": 73.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.5/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.5/Div_output_0",
+      "scale": 0.009545712731778622,
+      "zero_point": 115.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.5/linear1/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.5/linear1/Div_output_0",
+      "scale": 0.009037493728101254,
+      "zero_point": 142.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.5/linear2/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.5/linear2/Div_output_0",
+      "scale": 0.007458257023245096,
+      "zero_point": 72.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.6/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.6/Div_output_0",
+      "scale": 0.009520122781395912,
+      "zero_point": 130.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.6/linear1/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.6/linear1/Div_output_0",
+      "scale": 0.008813363499939442,
+      "zero_point": 139.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.6/linear2/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.6/linear2/Div_output_0",
+      "scale": 0.007960985414683819,
+      "zero_point": 66.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.7/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.7/Div_output_0",
+      "scale": 0.009518401697278023,
+      "zero_point": 129.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.7/linear1/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.7/linear1/Div_output_0",
+      "scale": 0.0075629400089383125,
+      "zero_point": 127.0
+    },
+    {
+      "node": "/model/body_model/seqTransEncoder/layers.7/linear2/Div_output_0_QuantizeLinear",
+      "tensor": "/model/body_model/seqTransEncoder/layers.7/linear2/Div_output_0",
+      "scale": 0.0061604976654052734,
+      "zero_point": 98.0
+    }
+  ],
+  "num_matmul_like_nodes": 111,
+  "folded_graph_parity_torch_vs_ortfp": {
+    "min_cosine": 0.9999998930491578,
+    "max_abs": 1.913309097290039e-05
+  },
+  "int8_full_loop_parity": {
+    "per_step_cosine": [
+      0.9967993115371788,
+      0.9963439470100542,
+      0.996739852151478,
+      0.997388346229364,
+      0.9975017575844877,
+      0.9981984045139265,
+      0.9981393975909201,
+      0.9982637510618724,
+      0.9983162291861922,
+      0.9980949439815279
+    ],
+    "per_step_max_abs": [
+      0.12291111052036285,
+      0.19373953342437744,
+      0.20862650871276855,
+      0.2508430480957031,
+      0.24646037817001343,
+      0.23602497577667236,
+      0.21218538284301758,
+      0.2128084897994995,
+      0.22356486320495605,
+      0.24739789962768555
+    ],
+    "min_cosine": 0.9963439470100542,
+    "max_abs": 0.2508430480957031
+  }
+}
