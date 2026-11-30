@@ -187,10 +187,7 @@ def main():
         daemon=True,
     ).start()
 
-    import time as _time
-
-    _time.sleep(1)
-    server.run()
+    server.sleep_forever()
 
 
 if __name__ == "__main__":
