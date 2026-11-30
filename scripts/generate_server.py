@@ -34,18 +34,33 @@ WHAT IT DOES
    timings record "denoiser_backend": "ort-fp32" | "torch", plus
    "denoiser_2pass" (health) and per-request "denoiser_2pass_calls" (timings)
    as routing proof.
-3. POST /generate {"prompt", "duration"=2.0, "seed"=1234, "diffusion_steps"=null,
+3. Streaming (better-than-real-time continuous motion): POST /stream/start
+   {"prompt", "model"?, "seed"?, "crop_history_frames"?, "diffusion_steps"?} encodes
+   the prompt ONCE (the encoder service caches embeddings), seeds the session, and
+   returns {"session_id", "fps", "chunk_frames" (= gen_horizon_len),
+   "num_frames_per_token", "crop_history_frames"} (crop defaults to generate.py's
+   trained-10s-window logic). POST /stream/next {"session_id"} advances ONE
+   autoregressive chunk -- replicating ardy_model.__call__'s loop exactly:
+   _generate_window with the growing total ((k+1)*chunk_frames, so future_len is 0
+   every call), the recenter + heading update (lines 655-674 verbatim), then a tail
+   decode of the fresh chunk -> {"chunk_npz_path", "chunk_index", "chunk_frames",
+   "timings": {"window_s", "decode_s", "total_s"}, "real_time_factor",
+   "cumulative_frames"}. POST /stream/stop drops the session. Chunk decoding skips
+   post_process_motion (per-chunk foot-skate correction risks boundary
+   discontinuities) and its cost is bounded by the history crop; tail-only decode
+   is the known next optimization. Sessions and /generate share GEN_LOCK.
+4. POST /generate {"prompt", "duration"=2.0, "seed"=1234, "diffusion_steps"=null,
    "model"="ARDY-Core-RP-20FPS-Horizon40"} -> {"npz_path", "timings", "joints_md5"}.
    Deterministic per seed: random/np/torch seeded before each generation (same as
    scripts/bench_board.py's seed_everything_local). One generation at a time
    (threading.Lock; the gradio_client encoder call happens inside the request thread
    under that lock).
-4. Single-slot MRU model cache: a request naming a model other than the resident one
+5. Single-slot MRU model cache: a request naming a model other than the resident one
    releases the resident denoiser, loads the requested checkpoint, generates, and
    keeps it resident. The load cost is reported as timings.model_load_s on those
    requests only.
-5. GET /health -> {"status", "model", "generations_served", "busy",
-   "denoiser_backend"}.
+6. GET /health -> {"status", "model", "generations_served", "busy",
+   "denoiser_backend", "denoiser_2pass", "streams_active"}.
 
 Timings split: encode_s is the wall time of the remote encode (measured by wrapping
 model.text_encoder, the model's only entry into _encode_text); denoise_s is the
@@ -87,6 +102,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
+from ardy.model.ardy_model import translate_normalized_root_motion  # noqa: E402
 from ardy.model.registry import resolve_model_name  # noqa: E402
 from ardy.motion_rep.tools import length_to_mask  # noqa: E402
 from ardy.postprocess import post_process_motion  # noqa: E402
@@ -113,8 +129,27 @@ ORT_ONE_SESSION = os.environ.get("ARDY_ORT_ONE_SESSION", "") not in ("", "0")
 ORT_TWOPASS_ENABLED = os.environ.get("ARDY_ORT_TWOPASS", "") not in ("", "0")
 
 STATE = {"model": None, "resolved": None, "backend": "torch", "served": 0, "counter": 0}
+SESSIONS: dict = {}  # session_id -> stream state (mutated under GEN_LOCK)
 GEN_LOCK = threading.Lock()  # one generation at a time; encoder call happens under it
 MODEL_LOCK = threading.Lock()  # guards resident-model load/swap
+
+
+class HttpError(Exception):
+    """Carries an HTTP status code from a handler back to do_POST."""
+
+    def __init__(self, message: str, code: int = 400):
+        super().__init__(message)
+        self.code = code
+
+
+def _default_history_frames(fps: float, gen_horizon_len: int, num_frames_per_token: int) -> int:
+    """Longest history that, with the generation horizon, fits the trained 10s window.
+
+    Verbatim logic from scripts/generate.py._default_history_frames: without history
+    cropping, attention grows with output length and long generations degrade into jitter.
+    """
+    max_window_len = (int(10 * fps) // num_frames_per_token) * num_frames_per_token
+    return ((max_window_len - gen_horizon_len) // num_frames_per_token) * num_frames_per_token
 
 
 class TimedTextEncoder:
@@ -483,6 +518,195 @@ def generate_one(model, resolved: str, prompt: str, duration: float, seed: int,
     }
 
 
+# --- streaming sessions ------------------------------------------------------
+#
+# Replicates ardy_model.__call__'s autoregressive loop (ardy_model.py lines
+# ~614-699) one chunk per /stream/next call: the prompt is encoded once at
+# /stream/start, each call generates the next gen_horizon_len-frame window via
+# model._generate_window, recenters (lines 655-674 verbatim, including the
+# heading update when history cropping is on), and decodes just the fresh
+# chunk to an npz. total_frames for the masks is the growing number the loop
+# would see after this many chunks ((k+1)*chunk_frames), so future_len is 0 on
+# every call -- i.e. each chunk is generated as the final chunk of its own
+# generation, the honest semantic for a stream with no declared end (the
+# future region is zeros in forward too). Chunk decoding deliberately skips
+# post_process_motion: per-chunk foot-skate correction risks boundary
+# discontinuities, and continuity across chunk boundaries is the point of a
+# stream. Decode cost is bounded by the history crop (default from generate.py)
+# rather than growing forever; tail-only decode is the known v2 optimization.
+
+
+def _stream_encode_once(model, prompt: str):
+    """Encode the session prompt once (the encoder service caches embeddings)."""
+    with torch.no_grad():
+        return model._encode_text([prompt.strip()])
+
+
+def stream_start(model, resolved: str, prompt: str, seed: int, diffusion_steps,
+                 crop_history_frames) -> dict:
+    fps = model.motion_rep.fps
+    npt = model.num_frames_per_token
+    chunk_frames = model.gen_horizon_len
+    num_base_steps = int(model.diffusion.num_base_steps)
+    steps = num_base_steps if diffusion_steps is None else int(diffusion_steps)
+    if not 1 <= steps <= num_base_steps:
+        raise HttpError(f"diffusion_steps must be in [1, {num_base_steps}], got {steps}", 400)
+    if crop_history_frames is None:
+        crop = _default_history_frames(fps, chunk_frames, npt)
+    else:
+        crop = int(crop_history_frames)
+        if crop < npt or crop % npt != 0:
+            raise HttpError(f"crop_history_frames must be a positive multiple of {npt}, got {crop}", 400)
+
+    seed_everything(seed)
+    text_feat, text_pad_mask = _stream_encode_once(model, prompt)
+    # Same per-session diffusion init as __call__ lines 622-628 (denoising_step
+    # re-derives it per call; this mirrors the loop's entry state).
+    steps_tensor = torch.tensor([steps], device=model.device)
+    indices = list(range(steps))[::-1]
+    use_timesteps = model.diffusion.space_timesteps(steps_tensor[0])[0]
+    model.diffusion.calc_diffusion_vars(use_timesteps)
+
+    STATE["counter"] += 1
+    slug = re.sub(r"[^a-z0-9]+", "-", prompt.strip().lower()).strip("-")[:30] or "stream"
+    session_id = f"stream{STATE['counter']:04d}_{time.strftime('%Y%m%d-%H%M%S')}_{slug}"
+    session_dir = os.path.join(OUTPUT_DIR, session_id)
+    os.makedirs(session_dir, exist_ok=True)
+    SESSIONS[session_id] = {
+        "session_id": session_id,
+        "session_dir": session_dir,
+        "resolved": resolved,
+        "prompt": prompt.strip(),
+        "seed": seed,
+        "history_sequence": None,
+        "global_transl": torch.zeros(
+            (1, model.motion_rep.nfeats_dict["root_pos"]), device=model.device),
+        # generate.py passes zeros here for from-scratch generations; None is
+        # only used by the init-history path (ardy_model.py line 607).
+        "first_heading_angle": torch.zeros(1, device=model.device),
+        "auto_step": 0,
+        "text_feat": text_feat,
+        "text_pad_mask": text_pad_mask,
+        "steps": steps,
+        "steps_tensor": steps_tensor,
+        "indices": indices,
+        "cfg_weight": CFG_WEIGHT,
+        "crop_history_length": crop,
+        "chunk_frames": chunk_frames,
+    }
+    print(f"[stream {session_id}] started '{prompt.strip()[:50]}' model={resolved} "
+          f"seed={seed} steps={steps} crop={crop} chunk={chunk_frames}", flush=True)
+    return {
+        "session_id": session_id,
+        "fps": fps,
+        "chunk_frames": chunk_frames,
+        "num_frames_per_token": npt,
+        "crop_history_frames": crop,
+        "denoising_steps": steps,
+        "seed": seed,
+        "model": resolved,
+    }
+
+
+def stream_next(session: dict) -> dict:
+    model = STATE["model"]
+    npt = model.num_frames_per_token
+    H = session["chunk_frames"]
+    crop = session["crop_history_length"]
+    k = session["auto_step"]
+
+    t0 = time.perf_counter()
+    history_end_frame = k * H  # init_history_len is 0 for from-scratch streams
+    history_start_frame = 0 if crop is None else max(0, history_end_frame - crop)
+    total_frames = (k + 1) * H  # the growing total the fixed-length loop would see
+
+    with torch.no_grad():
+        # __call__ lines 630-653 (window) and 655-674 (recenter + heading), verbatim.
+        history_sequence = model._generate_window(
+            session["history_sequence"],
+            session["global_transl"],
+            history_start_frame,
+            history_end_frame,
+            total_frames,
+            session["text_feat"],
+            session["text_pad_mask"],
+            session["first_heading_angle"],
+            None,  # motion_mask
+            None,  # observed_motion
+            session["steps_tensor"],
+            session["cfg_weight"],
+            session["indices"],
+            progress_bar=lambda it: it,  # no tqdm inside a server
+        )
+        generation_len = torch.ones(1, device=model.device, dtype=torch.long) * H
+        center_frame_index = (history_end_frame + generation_len - 1).clamp(min=0)
+        history_sequence, center_pos, new_root_motion = model._recenter_history(
+            history_sequence, center_frame_index, requantize=True)
+        global_transl = session["global_transl"] + center_pos
+        if crop is not None:
+            heading_angles = model.motion_rep.get_root_heading_angle(
+                model.motion_rep.global_root_stats.unnormalize(new_root_motion))
+            cropped_start = max(0, new_root_motion.shape[1] - crop)
+            first_heading_angle = heading_angles[:, cropped_start]
+        else:
+            first_heading_angle = session["first_heading_angle"]
+    window_s = time.perf_counter() - t0
+
+    t_dec = time.perf_counter()
+    with torch.no_grad():
+        # __call__ lines 676-699 (final decode), restricted to the fresh chunk:
+        # translate the whole window back into the global frame, decode, take the
+        # tail. Crop keeps the decoded window bounded.
+        root_motion, latent_body_motion = model.hybrid.get_root_and_latent_body_motion_from_hybrid(
+            history_sequence)
+        new_root_motion = translate_normalized_root_motion(
+            root_motion, global_transl, model.motion_rep)
+        full_hybrid = model.hybrid.get_hybrid_motion_from_root_and_latent_body_motion(
+            new_root_motion, latent_body_motion)
+        full_len = full_hybrid.shape[1] * npt
+        pad_mask = torch.ones(1, full_len, device=model.device, dtype=torch.bool)
+        motion = model.hybrid.get_explicit_motion_from_hybrid(
+            full_hybrid, pad_mask, torch.tensor([full_len], device=model.device))
+        chunk_motion = motion[:, -H:]
+        output = model.motion_rep.inverse(chunk_motion, is_normalized=True)
+        output = to_numpy(output)
+        sample = _select_sample(output, 0, 1)
+    chunk_index = k + 1
+    npz_path = os.path.join(session["session_dir"], f"chunk_{chunk_index:04d}.npz")
+    save_motion_npz(npz_path, sample, model.motion_rep.fps, session["prompt"])
+    decode_s = time.perf_counter() - t_dec
+    total_s = time.perf_counter() - t0
+
+    session["history_sequence"] = history_sequence
+    session["global_transl"] = global_transl
+    session["first_heading_angle"] = first_heading_angle
+    session["auto_step"] = chunk_index
+    fps = model.motion_rep.fps
+    return {
+        "chunk_npz_path": npz_path,
+        "chunk_index": chunk_index,
+        "chunk_frames": H,
+        "cumulative_frames": chunk_index * H,
+        "timings": {
+            "window_s": round(window_s, 3),
+            "decode_s": round(decode_s, 3),
+            "total_s": round(total_s, 3),
+            "denoiser_backend": STATE["backend"],
+        },
+        "real_time_factor": round((H / fps) / max(total_s, 1e-9), 3),
+        "session_id": session["session_id"],
+        "model": session["resolved"],
+    }
+
+
+def stream_stop(session_id: str) -> dict:
+    session = SESSIONS.pop(session_id, None)
+    if session is None:
+        raise HttpError(f"unknown session_id {session_id!r}", 404)
+    print(f"[stream {session_id}] stopped after {session['auto_step']} chunks", flush=True)
+    return {"stopped": session_id, "chunks_generated": session["auto_step"]}
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -507,13 +731,20 @@ class Handler(BaseHTTPRequestHandler):
                 "busy": GEN_LOCK.locked(),
                 "denoiser_backend": STATE["backend"],
                 "denoiser_2pass": bool(getattr(shim, "session_2pass", None) is not None),
+                "streams_active": len(SESSIONS),
             })
         else:
             self._send({"error": "not found"}, 404)
 
     def do_POST(self):
-        if not self.path.startswith("/generate"):
-            self._send({"error": "only /generate"}, 404)
+        path = self.path.split("?", 1)[0].rstrip("/") or "/"
+        routes = {"/generate": self._handle_generate,
+                  "/stream/start": self._handle_stream_start,
+                  "/stream/next": self._handle_stream_next,
+                  "/stream/stop": self._handle_stream_stop}
+        handler = routes.get(path)
+        if handler is None:
+            self._send({"error": f"only {', '.join(routes)}"}, 404)
             return
         try:
             n = int(self.headers.get("Content-Length") or 0)
@@ -521,6 +752,14 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, json.JSONDecodeError) as e:
             self._send({"error": f"bad json: {e}"}, 400)
             return
+        try:
+            handler(req)
+        except HttpError as e:
+            self._send({"error": str(e)}, e.code)
+        except Exception as e:
+            self._send({"error": f"{handler.__name__} failed: {type(e).__name__}: {e}"}, 500)
+
+    def _handle_generate(self, req: dict):
         prompt = req.get("prompt")
         if not isinstance(prompt, str):
             self._send({"error": "missing prompt (string)"}, 400)
@@ -554,6 +793,65 @@ class Handler(BaseHTTPRequestHandler):
         print(f"[gen #{STATE['served']}] {resolved} '{prompt[:60]}' seed={seed} "
               f"wall={time.perf_counter() - t0:.2f}s md5={result['joints_md5'][:12]}", flush=True)
         self._send(result)
+
+    def _handle_stream_start(self, req: dict):
+        prompt = req.get("prompt")
+        if not isinstance(prompt, str) or not prompt.strip():
+            self._send({"error": "missing prompt (string)"}, 400)
+            return
+        try:
+            seed = int(req.get("seed", 1234))
+            diffusion_steps = req.get("diffusion_steps")
+            if diffusion_steps is not None:
+                diffusion_steps = int(diffusion_steps)
+            requested = req.get("model") or DEFAULT_MODEL_NAME
+            resolved = resolve_model_name(requested, checkpoints_dir=CHECKPOINTS_DIR)
+            crop = req.get("crop_history_frames")
+        except (TypeError, ValueError) as e:
+            self._send({"error": f"bad request: {e}"}, 400)
+            return
+        with GEN_LOCK:
+            try:
+                get_resident_model(resolved, SHARED_TEXT_ENCODER)
+                payload = stream_start(STATE["model"], resolved, prompt, seed, diffusion_steps, crop)
+            except HttpError:
+                raise
+            except Exception as e:
+                self._send({"error": f"stream start failed: {type(e).__name__}: {e}"}, 500)
+                return
+        self._send(payload)
+
+    def _handle_stream_next(self, req: dict):
+        session_id = req.get("session_id")
+        if not isinstance(session_id, str):
+            raise HttpError("missing session_id (string)", 400)
+        session = SESSIONS.get(session_id)
+        if session is None:
+            raise HttpError(f"unknown session_id {session_id!r}", 404)
+        t0 = time.perf_counter()
+        with GEN_LOCK:
+            try:
+                # Re-acquire the session's model if a /generate switched the slot.
+                _, load_s = get_resident_model(session["resolved"], SHARED_TEXT_ENCODER)
+                result = stream_next(session)
+            except HttpError:
+                raise
+            except Exception as e:
+                self._send({"error": f"stream next failed: {type(e).__name__}: {e}"}, 500)
+                return
+        if load_s is not None:
+            result["timings"]["model_load_s"] = round(load_s, 2)
+        print(f"[stream {session_id}] chunk {result['chunk_index']} "
+              f"wall={time.perf_counter() - t0:.2f}s rtf={result['real_time_factor']}", flush=True)
+        self._send(result)
+
+    def _handle_stream_stop(self, req: dict):
+        session_id = req.get("session_id")
+        if not isinstance(session_id, str):
+            raise HttpError("missing session_id (string)", 400)
+        with GEN_LOCK:
+            payload = stream_stop(session_id)
+        self._send(payload)
 
 
 SHARED_TEXT_ENCODER = None
