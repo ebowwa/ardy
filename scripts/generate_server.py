@@ -47,10 +47,17 @@ WHAT IT DOES
    "timings": {"window_s", "decode_s", "total_s"}, "real_time_factor",
    "cumulative_frames"}. POST /stream/stop drops the session. Chunk decoding skips
    post_process_motion (per-chunk foot-skate correction risks boundary
-   discontinuities) and its cost is bounded by the history crop; tail-only decode
-   is the known next optimization. Sessions and /generate share GEN_LOCK.
+   discontinuities) and is TAIL-ONLY: chunk k decodes exactly the window the
+   one-shot's get_explicit_motion_from_hybrid_autoregressive would use for those
+   frames (the fresh gen_horizon_len frames plus up to crop_history_length frames
+   of hybrid history -- the FSQ decoder's temporal context -- never the whole
+   session history), so decode_s and memory stay flat as the stream grows.
+   Sessions and /generate share GEN_LOCK.
 4. POST /generate {"prompt", "duration"=2.0, "seed"=1234, "diffusion_steps"=null,
-   "model"="ARDY-Core-RP-20FPS-Horizon40"} -> {"npz_path", "timings", "joints_md5"}.
+   "crop_history_frames"=null, "model"="ARDY-Core-RP-20FPS-Horizon40"} ->
+   {"npz_path", "timings", "joints_md5"}. crop_history_frames forwards to the
+   model's crop_history_length, enabling the same cropped AR loop a stream uses
+   (null keeps the historical uncropped loop).
    Deterministic per seed: random/np/torch seeded before each generation (same as
    scripts/bench_board.py's seed_everything_local). One generation at a time
    (threading.Lock; the gradio_client encoder call happens inside the request thread
@@ -435,9 +442,18 @@ def save_motion_npz(path: str, motion_dict: dict, fps: float, text: str) -> None
 
 
 def generate_one(model, resolved: str, prompt: str, duration: float, seed: int,
-                 diffusion_steps, backend: str = "torch") -> dict:
-    """One deterministic generation on the resident model (caller holds GEN_LOCK)."""
+                 diffusion_steps, backend: str = "torch",
+                 crop_history_frames=None) -> dict:
+    """One deterministic generation on the resident model (caller holds GEN_LOCK).
+
+    crop_history_frames forwards to ArdyModel.__call__'s crop_history_length so a
+    one-shot can run the SAME cropped autoregressive loop as a stream session
+    (None keeps the default uncropped loop -- the historical /generate behavior).
+    Without it, a long one-shot denoises against the full growing history while
+    the stream crops, which is not an apples-to-apples equivalence comparison.
+    """
     fps = model.motion_rep.fps
+    npt = model.num_frames_per_token
     num_frames = int(duration * fps)
     if num_frames < 1:
         raise ValueError(f"duration={duration}s gives <1 frame at {fps} fps; increase it.")
@@ -445,6 +461,11 @@ def generate_one(model, resolved: str, prompt: str, duration: float, seed: int,
     steps = num_base_steps if diffusion_steps is None else int(diffusion_steps)
     if not 1 <= steps <= num_base_steps:
         raise ValueError(f"diffusion_steps must be in [1, {num_base_steps}], got {steps}.")
+    if crop_history_frames is not None:
+        crop_history_frames = int(crop_history_frames)
+        if crop_history_frames < npt or crop_history_frames % npt != 0:
+            raise ValueError(
+                f"crop_history_frames must be a positive multiple of {npt}, got {crop_history_frames}")
 
     text = prompt.strip()
     t_total = time.perf_counter()
@@ -468,6 +489,7 @@ def generate_one(model, resolved: str, prompt: str, duration: float, seed: int,
             motion_mask=None,
             observed_motion=None,
             cfg_weight=CFG_WEIGHT,
+            crop_history_length=crop_history_frames,
         )
         output = model.motion_rep.inverse(motion, is_normalized=True)
     encode_s = float(getattr(model.text_encoder, "last_encode_s", 0.0) or 0.0)
@@ -532,8 +554,12 @@ def generate_one(model, resolved: str, prompt: str, duration: float, seed: int,
 # future region is zeros in forward too). Chunk decoding deliberately skips
 # post_process_motion: per-chunk foot-skate correction risks boundary
 # discontinuities, and continuity across chunk boundaries is the point of a
-# stream. Decode cost is bounded by the history crop (default from generate.py)
-# rather than growing forever; tail-only decode is the known v2 optimization.
+# stream. Decoding is tail-only: chunk k decodes exactly the window
+# get_explicit_motion_from_hybrid_autoregressive decodes for its k-th generation
+# window in the one-shot -- up to crop_history_length frames of hybrid history
+# before the fresh gen_horizon_len frames -- so decode cost is O(chunk + crop),
+# flat across the stream length instead of growing with it (the v1 decode
+# re-decoded the whole session history every chunk).
 
 
 def _stream_encode_once(model, prompt: str):
@@ -654,19 +680,29 @@ def stream_next(session: dict) -> dict:
 
     t_dec = time.perf_counter()
     with torch.no_grad():
-        # __call__ lines 676-699 (final decode), restricted to the fresh chunk:
-        # translate the whole window back into the global frame, decode, take the
-        # tail. Crop keeps the decoded window bounded.
+        # __call__ lines 676-699 (final decode), TAIL-ONLY: decode exactly the
+        # window get_explicit_motion_from_hybrid_autoregressive (the one-shot
+        # cropped-decode path) decodes for this chunk's generation window --
+        # the fresh gen_horizon_len frames plus up to crop_history_length frames
+        # of hybrid history prefix (the FSQ decoder's temporal context) -- and
+        # keep only the fresh frames. Never the whole session history, so decode
+        # cost is O(chunk + crop) and flat across the stream. chunk k covers
+        # frames [k*H, (k+1)*H); translate_normalized_root_motion is per-frame
+        # elementwise, so translating the sliced window equals the one-shot's
+        # translate-then-slice bit for bit.
+        end_token = ((k + 1) * H) // npt
+        start_token = 0 if crop is None else max(0, end_token - H // npt - crop // npt)
+        window_hybrid = history_sequence[:, start_token:end_token]
         root_motion, latent_body_motion = model.hybrid.get_root_and_latent_body_motion_from_hybrid(
-            history_sequence)
+            window_hybrid)
         new_root_motion = translate_normalized_root_motion(
             root_motion, global_transl, model.motion_rep)
-        full_hybrid = model.hybrid.get_hybrid_motion_from_root_and_latent_body_motion(
+        window_hybrid = model.hybrid.get_hybrid_motion_from_root_and_latent_body_motion(
             new_root_motion, latent_body_motion)
-        full_len = full_hybrid.shape[1] * npt
-        pad_mask = torch.ones(1, full_len, device=model.device, dtype=torch.bool)
+        window_frames = (end_token - start_token) * npt
+        pad_mask = torch.ones(1, window_frames, device=model.device, dtype=torch.bool)
         motion = model.hybrid.get_explicit_motion_from_hybrid(
-            full_hybrid, pad_mask, torch.tensor([full_len], device=model.device))
+            window_hybrid, pad_mask, torch.tensor([window_frames], device=model.device))
         chunk_motion = motion[:, -H:]
         output = model.motion_rep.inverse(chunk_motion, is_normalized=True)
         output = to_numpy(output)
@@ -687,6 +723,7 @@ def stream_next(session: dict) -> dict:
         "chunk_index": chunk_index,
         "chunk_frames": H,
         "cumulative_frames": chunk_index * H,
+        "decode_window_frames": window_frames,
         "timings": {
             "window_s": round(window_s, 3),
             "decode_s": round(decode_s, 3),
@@ -770,6 +807,9 @@ class Handler(BaseHTTPRequestHandler):
             diffusion_steps = req.get("diffusion_steps")
             if diffusion_steps is not None:
                 diffusion_steps = int(diffusion_steps)
+            crop_history_frames = req.get("crop_history_frames")
+            if crop_history_frames is not None:
+                crop_history_frames = int(crop_history_frames)
             requested = req.get("model") or DEFAULT_MODEL_NAME
             resolved = resolve_model_name(requested, checkpoints_dir=CHECKPOINTS_DIR)
         except (TypeError, ValueError) as e:
@@ -783,7 +823,8 @@ class Handler(BaseHTTPRequestHandler):
                 # The backend that applies to THIS generation is the one resident
                 # after get_resident_model (a switch request may have changed it).
                 backend = STATE["backend"]
-                result = generate_one(model, resolved, prompt, duration, seed, diffusion_steps, backend)
+                result = generate_one(model, resolved, prompt, duration, seed,
+                                      diffusion_steps, backend, crop_history_frames)
             except Exception as e:
                 self._send({"error": f"generation failed: {type(e).__name__}: {e}"}, 500)
                 return
