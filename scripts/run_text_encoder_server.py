@@ -127,6 +127,15 @@ def main():
 
     demo_wrapper_fn = DemoWrapper(text_encoder, args.tmp_folder, cache=cache)
 
+    # Prewarm: the first encode pays MPS/CUDA kernel-autotune cost (~10s+ on MPS).
+    # Doing it at startup keeps every client call inside gradio_client's default
+    # HTTP timeout, and drops the default prompt into the cache.
+    try:
+        demo_wrapper_fn(DEFAULT_TEXT, "prewarm.npy")
+        print(f"prewarmed encoder with: {DEFAULT_TEXT}")
+    except Exception as error:  # non-fatal: a failed prewarm still serves requests
+        print(f"prewarm failed (non-fatal): {error!r}")
+
     with gr.Blocks(title="Text encoder", css=css, theme=theme) as demo:
         gr.Markdown("# Text encoder: LLM2Vec")
         gr.Markdown("## Description")
