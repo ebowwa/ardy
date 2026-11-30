@@ -54,14 +54,52 @@ WHAT IT DOES
    session history), so decode_s and memory stay flat as the stream grows.
    Sessions and /generate share GEN_LOCK.
 4. POST /generate {"prompt", "duration"=2.0, "seed"=1234, "diffusion_steps"=null,
-   "crop_history_frames"=null, "model"="ARDY-Core-RP-20FPS-Horizon40"} ->
-   {"npz_path", "timings", "joints_md5"}. crop_history_frames forwards to the
+   "crop_history_frames"=null, "model"="ARDY-Core-RP-20FPS-Horizon40",
+   "constraints"=null, "cfg_weight_cstr"=2.0, "postprocess"=true} ->
+   {"npz_path", "timings", "joints_md5", "constraints"?, "cfg_weight_cstr"?}.
+   crop_history_frames forwards to the
    model's crop_history_length, enabling the same cropped AR loop a stream uses
    (null keeps the historical uncropped loop).
+   "constraints" (optional list of dicts, schema at the end of this header) mirrors
+   scripts/generate.py's constraint branch exactly: load_constraints_lst ->
+   motion_rep.create_conditions_from_constraints_batched(to_normalize=True) ->
+   motion_mask/observed_motion passed into model(...) with a (text, constraint)
+   cfg tuple; post_process_motion receives the constraint list too. "cfg_weight"
+   stays the single text-CFG weight (2.0); "cfg_weight_cstr" (default 2.0) is the
+   constraint CFG weight used only when constraints are present. Frames outside
+   history_end_idx < frame < num_frames are dropped like the interactive demo
+   (from-scratch one-shots have history_end_idx == 0); a constraint left with no
+   valid frames is skipped. With constraints the run needs the TORCH denoiser:
+   the resident ORT graphs were exported from the text-only workload, so their
+   motion_mask/observed_motion inputs are baked out (constraint values would be
+   silently zeroed) -- set ARDY_ORT_KEEP_TORCH=1 so the shim retains the torch
+   weights and the server can swap them in per request (timings record
+   "denoiser_backend": "torch" for those runs). Without that env the request is
+   refused with a clear error instead of dropping constraints silently.
+   "postprocess"=false skips post_process_motion (generate.py --no-postprocess
+   semantics) -- constrained frames are otherwise warped onto the constraint pose
+   by the corrector, so false exposes the raw denoiser honoring for measurement.
    Deterministic per seed: random/np/torch seeded before each generation (same as
    scripts/bench_board.py's seed_everything_local). One generation at a time
    (threading.Lock; the gradio_client encoder call happens inside the request thread
    under that lock).
+
+   CONSTRAINT SCHEMA (accepted by ardy.constraints.load_constraints_lst; positions
+   are GLOBAL METERS in the generation world frame -- x/z ground plane, y up; the
+   conditioning path normalizes internally (to_normalize=True). `frame_indices`
+   are generation-frame ints; every per-frame value array must have one entry per
+   frame index):
+
+     root2d:        {"type": "root2d", "frame_indices": [f, ...],
+                     "root_2d": [[x, z], ...],              # smoothed-root global XZ, meters
+                     "global_root_heading": [rad, ...]?}    # optional, radians (cos/sin applied internally)
+     fullbody:      {"type": "fullbody", "frame_indices": [f, ...],
+                     "local_joints_rot": [[[..[3]] x J] x F],  # LOCAL axis-angle in model-skeleton joint order (Core: 30 joints)
+                     "root_positions": [[x, y, z], ...],       # root (pelvis) global positions, meters
+                     "root_2d": [[x, z], ...]?}                # optional; defaults to the xz of root_positions
+     end-effector:  fullbody fields + "joint_names": ["LeftHand", ...]  (skeleton-resolvable names)
+     left-hand | right-hand | left-foot | right-foot:
+                    fullbody fields; the joint set is fixed per type (no "joint_names" key)
 5. Single-slot MRU model cache: a request naming a model other than the resident one
    releases the resident denoiser, loads the requested checkpoint, generates, and
    keeps it resident. The load cost is reported as timings.model_load_s on those
@@ -110,6 +148,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
+from ardy.constraints import load_constraints_lst  # noqa: E402
 from ardy.model.ardy_model import translate_normalized_root_motion  # noqa: E402
 from ardy.model.registry import resolve_model_name  # noqa: E402
 from ardy.motion_rep.tools import length_to_mask  # noqa: E402
@@ -135,6 +174,14 @@ ORT_ONE_SESSION = os.environ.get("ARDY_ORT_ONE_SESSION", "") not in ("", "0")
 # step-0 parity probe is bitwise equal). Set ARDY_ORT_TWOPASS=1 to trade the exact
 # md5 contract for the ~1.3x denoiser speedup.
 ORT_TWOPASS_ENABLED = os.environ.get("ARDY_ORT_TWOPASS", "") not in ("", "0")
+# Constraints need the TORCH CFG wrapper: the exported ORT graphs come from the
+# text-only workload, so motion_mask/observed_motion were traced out of the graph
+# (the inner denoiser's concat-mode infill would see hardwired zeros). With
+# ARDY_ORT_KEEP_TORCH=1 the shim holds a reference to the torch module (~0.6 GB
+# stays resident per model) and constraint requests swap it in under GEN_LOCK.
+ORT_KEEP_TORCH = os.environ.get("ARDY_ORT_KEEP_TORCH", "") not in ("", "0")
+# scripts/generate.py's constraint CFG weight (second float of its two-float default).
+CFG_WEIGHT_CSTR = 2.0
 
 STATE = {"model": None, "resolved": None, "backend": "torch", "served": 0, "counter": 0}
 SESSIONS: dict = {}  # session_id -> stream state (mutated under GEN_LOCK)
@@ -195,11 +242,10 @@ class ORTDenoiser:
     Copied from scripts/experiments/bench_ort_board.py (the trial that passed the
     identity gate: cosine >= 0.9999999999998 vs torch). The torch module is captured
     only long enough to read the light runtime attributes (motion_rep, token/frame
-    dims), then released — the ONNX session is the compute, so ~0.6 GB of fp32
-    weights per resident model are not held. Inputs arrive in the wrapper's forward
-    order (see denoising_step call site); None motion_mask/observed_motion are
-    skipped (they were baked out of the graph at export time), and one graph serves
-    every denoising step because ``timesteps`` stayed a runtime input.
+    dims), then released — UNLESS ARDY_ORT_KEEP_TORCH=1 keeps it as self.torch_denoiser
+    for constraint requests, whose observed_motion/motion_mask inputs the exported
+    graphs do not carry (see generate_one). One graph serves every denoising step
+    because ``timesteps`` stayed a runtime input.
 
     2-PASS ROUTING: when <ARDY_ORT_DIR>/<model>/denoiser_fp32_2pass.onnx exists (exported
     with export_denoiser_ort.py --skip-constraint-pass), a second session is built and used
@@ -217,13 +263,16 @@ class ORTDenoiser:
     def __init__(self, onnx_path, inner, threads=8, twopass_path=None, threepass=True):
         import onnxruntime as ort
 
-        # Capture the light attributes the codebase reads at runtime (ardy_model.py
+        # Capture the light runtime attributes (ardy_model.py
         # and latent_utils.py: motion_rep / num_frames_per_token / nframe_root_dim /
-        # latent_embedding_dim; train/eval via the eval/train methods below), then
-        # RELEASE the torch module: the ONNX session is the compute now, and the
-        # fp32 weights (~0.6 GB per resident model) need not stay in RAM. The only
-        # runtime access that would need the torch module is denoiser.model inside
+        # latent_embedding_dim; train/eval via the eval/train methods below). With
+        # ARDY_ORT_KEEP_TORCH=1 the torch module is ALSO retained as
+        # self.torch_denoiser so constraint requests can run the real CFG wrapper
+        # (the ORT graphs bake out motion_mask/observed_motion); that keeps ~0.6 GB
+        # of fp32 weights per resident model alive. The only
+        # runtime access that would otherwise need the torch module is denoiser.model inside
         # ArdyModel.warmup() — a torch.compile warm-up utility that ORT replaces.
+        self.torch_denoiser = inner if ORT_KEEP_TORCH else None
         for name in ("motion_rep", "num_frames_per_token", "nframe_root_dim", "latent_embedding_dim"):
             setattr(self, name, getattr(inner, name))
         del inner
@@ -267,9 +316,10 @@ class ORTDenoiser:
 
     def __getattr__(self, name):
         raise AttributeError(
-            f"ORTDenoiser released the torch denoiser after building the session; "
-            f"'{name}' is not available (captured: motion_rep, num_frames_per_token, "
-            f"nframe_root_dim, latent_embedding_dim; __call__/eval/train/parameters)."
+            f"ORTDenoiser released the torch denoiser after building the session "
+            f"(ARDY_ORT_KEEP_TORCH unset); '{name}' is not available (captured: "
+            f"motion_rep, num_frames_per_token, nframe_root_dim, latent_embedding_dim, "
+            f"torch_denoiser when kept; __call__/eval/train/parameters)."
         )
 
     def __call__(
@@ -453,9 +503,87 @@ def save_motion_npz(path: str, motion_dict: dict, fps: float, text: str) -> None
     np.savez(path, **arrays)
 
 
+# Keys that are NOT per-frame value arrays inside a constraint dict (everything else
+# whose list length equals len(frame_indices) is sliced with the kept frames).
+_CONSTRAINT_NON_FRAME_KEYS = {"type", "joint_names"}
+
+
+def _filter_constraint_frames(constraints: list, num_frames: int, history_end_idx: int = 0) -> list:
+    """Drop per-frame constraint entries outside the generation window, demo-style.
+
+    scripts/interactive_demo/gen_constraints.py.compute_model_constraints_lst keeps
+    only frames with history_end_idx < frame_idx < num_frames (a from-scratch one-shot
+    has history_end_idx == 0, so frame 0 and the nonexistent future are dropped);
+    constraints left without any valid frame are skipped entirely. Applied to the raw
+    dicts so every per-frame value array stays aligned with frame_indices.
+    """
+    filtered = []
+    for c in constraints:
+        if not isinstance(c, dict):
+            raise ValueError(f"each constraint must be a dict, got {type(c).__name__}")
+        ctype = c.get("type")
+        if ctype not in ("root2d", "fullbody", "end-effector",
+                         "left-hand", "right-hand", "left-foot", "right-foot"):
+            raise ValueError(f"unknown constraint type {ctype!r} (accepted: "
+                             f"root2d, fullbody, end-effector, left-hand, right-hand, left-foot, right-foot)")
+        fi = c.get("frame_indices")
+        if not isinstance(fi, list) or not fi:
+            raise ValueError(f"constraint {ctype!r} needs a non-empty 'frame_indices' list")
+        keep = [i for i, f in enumerate(fi) if history_end_idx < int(f) < num_frames]
+        if len(keep) < len(fi):
+            print(f"[constraints] {ctype}: dropping {len(fi) - len(keep)} frame(s) "
+                  f"outside ({history_end_idx}, {num_frames})", flush=True)
+        if not keep:
+            print(f"[constraints] {ctype}: no frames left in range; skipped", flush=True)
+            continue
+
+        def _slice(v):
+            if isinstance(v, list) and len(v) == len(fi):
+                return [v[i] for i in keep]
+            return v
+
+        filtered.append({k: (v if k in _CONSTRAINT_NON_FRAME_KEYS else _slice(v)) for k, v in c.items()})
+    return filtered
+
+
+def _swap_in_torch_denoiser(model) -> object:
+    """Point the model at the torch CFG wrapper for a constraint generation.
+
+    Returns the token to restore (the ORT shim) or None when the model already runs
+    torch. Raises with a clear operator action when the shim exists but the torch
+    weights were released (ARDY_ORT_KEEP_TORCH unset): running constraints on the
+    exported graphs would silently zero the constraint values.
+    """
+    shim = model._modules.get("denoiser")
+    torch_denoiser = getattr(shim, "torch_denoiser", None)
+    if torch_denoiser is None:
+        if isinstance(shim, ORTDenoiser):
+            raise ValueError(
+                "constraints require the torch denoiser but this resident model's ORT "
+                "shim released it (the exported graphs bake out motion_mask/"
+                "observed_motion). Set ARDY_ORT_KEEP_TORCH=1 on the service and restart."
+            )
+        return None  # already torch
+    model._modules["denoiser"] = torch_denoiser
+    if getattr(model, "hybrid", None) is not None:
+        # The hybrid only reads light attributes off denoiser; keep it consistent
+        # with whatever module denoising_step will actually call.
+        model.hybrid.denoiser = torch_denoiser
+    return shim
+
+
+def _restore_denoiser(model, token) -> None:
+    if token is None:
+        return
+    model._modules["denoiser"] = token
+    if getattr(model, "hybrid", None) is not None:
+        model.hybrid.denoiser = token
+
+
 def generate_one(model, resolved: str, prompt: str, duration: float, seed: int,
                  diffusion_steps, backend: str = "torch",
-                 crop_history_frames=None) -> dict:
+                 crop_history_frames=None, constraints=None,
+                 cfg_weight_cstr=None, postprocess=True) -> dict:
     """One deterministic generation on the resident model (caller holds GEN_LOCK).
 
     crop_history_frames forwards to ArdyModel.__call__'s crop_history_length so a
@@ -463,6 +591,16 @@ def generate_one(model, resolved: str, prompt: str, duration: float, seed: int,
     (None keeps the default uncropped loop -- the historical /generate behavior).
     Without it, a long one-shot denoises against the full growing history while
     the stream crops, which is not an apples-to-apples equivalence comparison.
+
+    constraints (list of load_constraints_lst dicts) mirrors scripts/generate.py's
+    constraint branch: out-of-range frames are dropped demo-style (0 < f < num_frames
+    for a from-scratch one-shot), load_constraints_lst builds the constraint objects,
+    create_conditions_from_constraints_batched(to_normalize=True) produces
+    observed_motion/motion_mask, and model() gets cfg_weight=(text, cstr). Constraint
+    runs swap the ORT shim for the retained torch CFG wrapper (the exported graphs
+    bake out the constraint inputs) and restore it before returning. cfg_weight_cstr
+    defaults to CFG_WEIGHT_CSTR (2.0) and is only used with constraints; the text-only
+    path keeps the single-float cfg_weight so its md5 contract is untouched.
     """
     fps = model.motion_rep.fps
     npt = model.num_frames_per_token
@@ -479,6 +617,18 @@ def generate_one(model, resolved: str, prompt: str, duration: float, seed: int,
             raise ValueError(
                 f"crop_history_frames must be a positive multiple of {npt}, got {crop_history_frames}")
 
+    # Load constraints (scripts/generate.py lines ~215-249). From-scratch one-shots
+    # have history_end_idx == 0, so only 0 < frame < num_frames survive the filter.
+    constraint_lst = []
+    if constraints:
+        if not isinstance(constraints, list):
+            raise ValueError("constraints must be a list of constraint dicts")
+        filtered = _filter_constraint_frames(constraints, num_frames)
+        if filtered:
+            constraint_lst = load_constraints_lst(filtered, model.skeleton)
+    w_cstr = CFG_WEIGHT_CSTR if cfg_weight_cstr is None else float(cfg_weight_cstr)
+    cfg_weight = (CFG_WEIGHT, w_cstr) if constraint_lst else CFG_WEIGHT
+
     text = prompt.strip()
     t_total = time.perf_counter()
 
@@ -488,35 +638,55 @@ def generate_one(model, resolved: str, prompt: str, duration: float, seed: int,
     pad_mask = length_to_mask(lengths)
     first_heading_angle = torch.zeros(len(texts), device="cpu")  # facing +Z, as generate.py
 
+    observed_motion, motion_mask = None, None
+    if constraint_lst:
+        for constraint in constraint_lst:
+            print(f"[constraints] {type(constraint).__name__} on frames "
+                  f"{constraint.frame_indices.tolist()}", flush=True)
+        observed_motion, motion_mask = model.motion_rep.create_conditions_from_constraints_batched(
+            constraint_lst,
+            lengths,
+            to_normalize=True,
+            device="cpu",
+        )
+
     shim = model._modules.get("denoiser")
     twopass_before = getattr(shim, "twopass_calls", 0)
+    restore_token = _swap_in_torch_denoiser(model) if constraint_lst else None
+    ran_torch = restore_token is not None
     t_model = time.perf_counter()
-    with torch.no_grad():
-        motion = model(
-            texts,
-            num_frames,
-            num_denoising_steps=steps,
-            pad_mask=pad_mask,
-            first_heading_angle=first_heading_angle,
-            motion_mask=None,
-            observed_motion=None,
-            cfg_weight=CFG_WEIGHT,
-            crop_history_length=crop_history_frames,
-        )
-        output = model.motion_rep.inverse(motion, is_normalized=True)
+    try:
+        with torch.no_grad():
+            motion = model(
+                texts,
+                num_frames,
+                num_denoising_steps=steps,
+                pad_mask=pad_mask,
+                first_heading_angle=first_heading_angle,
+                motion_mask=motion_mask,
+                observed_motion=observed_motion,
+                cfg_weight=cfg_weight,
+                crop_history_length=crop_history_frames,
+            )
+            output = model.motion_rep.inverse(motion, is_normalized=True)
+    finally:
+        _restore_denoiser(model, restore_token)
     encode_s = float(getattr(model.text_encoder, "last_encode_s", 0.0) or 0.0)
     denoise_s = (time.perf_counter() - t_model) - encode_s
 
     t_post = time.perf_counter()
     # G1 postprocessing is disabled (does not work well for this model), exactly
-    # like scripts/generate.py.
-    if "g1" not in resolved.lower():
+    # like scripts/generate.py, which also forwards the constraint list so
+    # constrained frames are protected -- in fact warped onto the constraint pose
+    # -- by the foot-skate corrector. postprocess=False skips it entirely so the
+    # raw model honoring can be measured (generate.py --no-postprocess semantics).
+    if "g1" not in resolved.lower() and postprocess:
         corrected = post_process_motion(
             output["local_rot_mats"],
             output["root_positions"],
             output["foot_contacts"],
             model.skeleton,
-            constraint_lst=None,
+            constraint_lst=constraint_lst or None,
         )
         output.update(corrected)
     if isinstance(model.skeleton, SOMASkeleton30):
@@ -532,14 +702,16 @@ def generate_one(model, resolved: str, prompt: str, duration: float, seed: int,
     post_s = time.perf_counter() - t_post
     total_s = time.perf_counter() - t_total
 
-    return {
+    result = {
         "npz_path": npz_path,
         "timings": {
             "encode_s": round(encode_s, 3),
             "denoise_s": round(denoise_s, 3),
             "post_s": round(post_s, 3),
             "total_s": round(total_s, 3),
-            "denoiser_backend": backend,
+            # The backend that actually ran this generation: constraint runs execute
+            # the torch CFG wrapper even when an ORT shim is resident.
+            "denoiser_backend": "torch" if ran_torch else backend,
             # Proof of routing: a text-only request (w_cstr==0) must run every denoising
             # step through the 2-pass graph when that session is resident.
             "denoiser_2pass_calls": max(0, getattr(shim, "twopass_calls", 0) - twopass_before)
@@ -550,6 +722,15 @@ def generate_one(model, resolved: str, prompt: str, duration: float, seed: int,
         "num_frames": num_frames,
         "denoising_steps": steps,
     }
+    if constraint_lst:
+        result["constraints"] = [
+            {"type": type(c).__name__, "name": c.name, "frame_indices": c.frame_indices.tolist()}
+            for c in constraint_lst
+        ]
+        result["cfg_weight_cstr"] = w_cstr
+    if not postprocess:
+        result["postprocess"] = False
+    return result
 
 
 # --- streaming sessions ------------------------------------------------------
@@ -773,6 +954,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/health"):
             shim = getattr(STATE["model"], "_modules", {}).get("denoiser") if STATE["model"] else None
+            # Constraint requests run the torch CFG wrapper (the ORT graphs bake out
+            # the constraint inputs), so report whether the torch weights are held.
+            torch_held = shim is None or bool(getattr(shim, "torch_denoiser", None) is not None)
             self._send({
                 "status": "ok",
                 "model": STATE["resolved"],
@@ -780,6 +964,7 @@ class Handler(BaseHTTPRequestHandler):
                 "busy": GEN_LOCK.locked(),
                 "denoiser_backend": STATE["backend"],
                 "denoiser_2pass": bool(getattr(shim, "session_2pass", None) is not None),
+                "constraints_ready": bool(torch_held),
                 "streams_active": len(SESSIONS),
             })
         else:
@@ -809,9 +994,24 @@ class Handler(BaseHTTPRequestHandler):
             self._send({"error": f"{handler.__name__} failed: {type(e).__name__}: {e}"}, 500)
 
     def _handle_generate(self, req: dict):
+        """POST /generate.
+
+        Constraint dicts ("constraints") follow the schema documented in the module
+        header (types root2d / fullbody / end-effector / left-hand / right-hand /
+        left-foot / right-foot; positions in global meters; one value-array entry per
+        frame index). cfg_weight stays the text-only CFG weight; cfg_weight_cstr
+        (default 2.0) applies only when constraints are present. postprocess=false
+        skips the foot-skate corrector (--no-postprocess semantics).
+        """
         prompt = req.get("prompt")
         if not isinstance(prompt, str):
             self._send({"error": "missing prompt (string)"}, 400)
+            return
+        constraints = req.get("constraints")
+        if constraints is not None and (
+            not isinstance(constraints, list) or not all(isinstance(c, dict) for c in constraints)
+        ):
+            self._send({"error": "constraints must be a list of constraint dicts"}, 400)
             return
         try:
             duration = float(req.get("duration", 2.0))
@@ -822,6 +1022,12 @@ class Handler(BaseHTTPRequestHandler):
             crop_history_frames = req.get("crop_history_frames")
             if crop_history_frames is not None:
                 crop_history_frames = int(crop_history_frames)
+            cfg_weight_cstr = req.get("cfg_weight_cstr")
+            if cfg_weight_cstr is not None:
+                cfg_weight_cstr = float(cfg_weight_cstr)
+            postprocess = req.get("postprocess", True)
+            if not isinstance(postprocess, bool):
+                postprocess = bool(postprocess)
             requested = req.get("model") or DEFAULT_MODEL_NAME
             resolved = resolve_model_name(requested, checkpoints_dir=CHECKPOINTS_DIR)
         except (TypeError, ValueError) as e:
@@ -836,15 +1042,20 @@ class Handler(BaseHTTPRequestHandler):
                 # after get_resident_model (a switch request may have changed it).
                 backend = STATE["backend"]
                 result = generate_one(model, resolved, prompt, duration, seed,
-                                      diffusion_steps, backend, crop_history_frames)
+                                      diffusion_steps, backend, crop_history_frames,
+                                      constraints=constraints,
+                                      cfg_weight_cstr=cfg_weight_cstr,
+                                      postprocess=postprocess)
             except Exception as e:
                 self._send({"error": f"generation failed: {type(e).__name__}: {e}"}, 500)
                 return
         if load_s is not None:
             result["timings"]["model_load_s"] = round(load_s, 2)
         STATE["served"] += 1
+        n_cstr = len(result.get("constraints", []))
         print(f"[gen #{STATE['served']}] {resolved} '{prompt[:60]}' seed={seed} "
-              f"wall={time.perf_counter() - t0:.2f}s md5={result['joints_md5'][:12]}", flush=True)
+              f"cstr={n_cstr} wall={time.perf_counter() - t0:.2f}s "
+              f"md5={result['joints_md5'][:12]}", flush=True)
         self._send(result)
 
     def _handle_stream_start(self, req: dict):
