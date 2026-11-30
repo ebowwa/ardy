@@ -29,7 +29,7 @@ def test_call_encodes_each_prompt_and_pads(tmp_path):
         p = tmp_path / f"emb{i}.npy"
         np.save(p, arr)
         paths.append(str(p))
-    encoder.client.predict.side_effect = [{"value": p} for p in paths]
+    encoder.client.predict.side_effect = [({"value": p},) for p in paths]
 
     tensor, lengths = encoder.__call__(["a", "b"])
 
