@@ -4,6 +4,7 @@
 
 import logging
 
+import httpx
 import numpy as np
 import torch
 from gradio_client import Client
@@ -14,12 +15,22 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 # Suppress internal gradio_client logs
 logging.getLogger("gradio_client").setLevel(logging.WARNING)
 
+# gradio_client's default HTTP timeout (20s) can be beaten by a text encoder's
+# first encode of a new sequence shape (MPS/CUDA kernel autotune, cold CPU
+# builds). The server completes and caches such encodes anyway, so a patient
+# timeout turns a spurious client failure into a slightly slow first call.
+TEXT_ENCODER_HTTP_TIMEOUT_S = 120.0
+
 
 class TextEncoderAPI:
     """Text encoder API client for motion generation."""
 
     def __init__(self, url: str):
-        self.client = Client(url, verbose=False)
+        self.client = Client(
+            url,
+            verbose=False,
+            httpx_kwargs={"timeout": httpx.Timeout(TEXT_ENCODER_HTTP_TIMEOUT_S)},
+        )
         self.device = "cpu"
         self.dtype = torch.float
 
