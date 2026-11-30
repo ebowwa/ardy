@@ -4,6 +4,7 @@
 import argparse
 import os
 import sys
+import tempfile
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
@@ -20,7 +21,9 @@ os.environ.setdefault("HF_ENABLE_PARALLEL_LOADING", "YES")
 DEFAULT_TEXT = "A person walks and falls to the ground."
 DEFAULT_SERVER_NAME = "0.0.0.0"
 DEFAULT_SERVER_PORT = 9550
-DEFAULT_TMP_FOLDER = "/tmp/text_encoder/"
+# gradio 6 only serves files from the CWD or the SYSTEM temp dir; /tmp is not
+# the system temp on macOS (/var/folders/.../T is), so derive from tempfile.
+DEFAULT_TMP_FOLDER = os.path.join(tempfile.gettempdir(), "text_encoder") + os.sep
 DEFAULT_CACHE_DIR = os.path.expanduser("~/.cache/ardy/text_embeddings")
 
 
@@ -198,7 +201,11 @@ def main():
         )
         clear.click(fn=clear_fn, inputs=None, outputs=outputs)
 
-    demo.launch(server_name=args.host, server_port=args.port)
+    demo.launch(
+        server_name=args.host,
+        server_port=args.port,
+        allowed_paths=[args.tmp_folder],
+    )
 
 
 if __name__ == "__main__":
