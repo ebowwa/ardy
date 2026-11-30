@@ -135,12 +135,13 @@ def test_explicit_device_is_not_overridden_by_environment():
     assert loader.call_args.kwargs["device_map"] == {"": "cuda:1"}
 
 
-def test_resolve_quantization_accepts_int8wo_and_none_forms():
+def test_resolve_quantization_accepts_int8wo_int4wo_and_none_forms():
     assert load_model._resolve_text_encoder_quantization("int8wo") == "int8wo"
+    assert load_model._resolve_text_encoder_quantization("int4wo") == "int4wo"
     assert load_model._resolve_text_encoder_quantization("NONE") is None
     assert load_model._resolve_text_encoder_quantization("native") is None
-    with pytest.raises(ValueError, match="'int8', 'int8wo' or 'none'"):
-        load_model._resolve_text_encoder_quantization("int4")
+    with pytest.raises(ValueError, match="'int8', 'int8wo', 'int4wo' or 'none'"):
+        load_model._resolve_text_encoder_quantization("int3")
 
 
 def test_int8_rejects_cpu_with_int8wo_hint():
