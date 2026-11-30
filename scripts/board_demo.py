@@ -36,7 +36,11 @@ def http_json(url, payload=None, timeout=300):
 
 
 def build_skeleton(name):
-    """Return (parents list, joint names list) for the resolved model's skeleton."""
+    """Return (parents list, joint names list) for the resolved model's skeleton.
+
+    bone_parents holds parent JOINT NAMES (root self-parents); map them to indices
+    and drop self-parented roots so no degenerate bone is drawn.
+    """
     from ardy.model.registry import resolve_model_name
 
     resolved = resolve_model_name(name)
@@ -45,8 +49,10 @@ def build_skeleton(name):
     else:
         from ardy.skeleton import CoreSkeleton27 as Skel
     s = Skel()
-    parents = [int(p) for p in s.bone_parents]
     names = list(s.bone_order_names)
+    index = {n: i for i, n in enumerate(names)}
+    parents = [index.get(str(p), -1) for p in s.bone_parents]
+    parents = [p if p != i else -1 for i, p in enumerate(parents)]
     return resolved, parents, names
 
 
