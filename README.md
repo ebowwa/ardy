@@ -324,6 +324,61 @@ denominator. Foot sliding is mean joint displacement between adjacent frames
 where that motion predicts contact in both frames. These metrics complement
 rendered review; they do not establish semantic equivalence on their own.
 
+### Token-free local text encoder + quantized serving
+
+The default text encoder path downloads the **gated**
+`meta-llama/Meta-Llama-3-8B-Instruct` through the McGill adapter repos. On
+machines without an accepted-Llama HF token, build a local merged encoder from
+the byte-identical ungated mirror instead:
+
+```bash
+pip install "ardy[quantization]"   # torchao for int8wo
+TEXT_ENCODERS_DIR=~/text_encoders python scripts/setup_text_encoder_local.py --fetch-missing
+```
+
+This merges the MNTP LoRA into `NousResearch/Meta-Llama-3-8B-Instruct` (plus the
+supervised LoRA) with a per-module verification report — **do not** rely on PEFT
+for this: the McGill adapters' key names do not match a `LlamaForCausalLM`
+PeftModel, which attaches an empty adapter and merges nothing, silently. The
+build lands under `$TEXT_ENCODERS_DIR/McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp`
+so the stock preset loads it unchanged; `TEXT_ENCODER_PEFT=none` drops the
+supervised-adapter load.
+
+On 16 GB Apple-Silicon machines the bf16 build does not fit; serve it
+int8-weight-only (torchao) on MPS:
+
+```bash
+TEXT_ENCODERS_DIR=~/text_encoders TEXT_ENCODER_PEFT=none \
+TEXT_ENCODER_QUANTIZATION=int8wo TEXT_ENCODER_DEVICE=mps \
+python scripts/run_text_encoder_server.py --host 0.0.0.0 --port 9550
+```
+
+The server prewarms at startup and disk-caches prompt embeddings (namespaced by
+quantization so an int8 build never serves a bf16 embedding). Then any machine
+on the network generates with `TEXT_ENCODER_URL=http://<mac>:9550/
+TEXT_ENCODER_MODE=api`. Verify the served path against the local bf16 reference:
+
+```bash
+python scripts/verify_text_encoder_quantization.py \
+  --merged-dir ~/text_encoders/McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp \
+  --candidate-url http://127.0.0.1:9550/
+```
+
+The gate is per-prompt cosine similarity (default ≥ 0.995) against the bf16
+build; a wrong adapter merge, prompt template, or broken quantization shows up
+as a large cosine drop.
+
+### Board-side denoiser benchmark
+
+`scripts/bench_board.py` measures pure denoiser cost on CPU-only machines with
+a stub encoder and a per-round `posed_joints` md5, so numerics changes are
+visible instead of hidden inside a timing number:
+
+```bash
+CHECKPOINTS_DIR=~/ardy-checkpoints python scripts/bench_board.py \
+  --model ARDY-Core-RP-20FPS-Horizon40 --rounds 3 --duration 2.0 [--threads 8] [--quantization torchao-int8wo]
+```
+
 ---
 
 ## Related Humanoid Work at NVIDIA
