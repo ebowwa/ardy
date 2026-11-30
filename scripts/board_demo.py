@@ -149,7 +149,7 @@ def main():
             except Exception as e:
                 gui_status.value = f"error: {e!r}"
 
-    @gui_generate.add_event_handler(on_click=True, on_change=False)
+    @gui_generate.on_click
     def _(event):
         threading.Thread(
             target=generate_worker,
@@ -157,7 +157,7 @@ def main():
             daemon=True,
         ).start()
 
-    @gui_frame.add_event_handler(on_click=False, on_change=True)
+    @gui_frame.on_update
     def _(event):
         with state["lock"]:
             state["frame"] = int(event.target.value)
