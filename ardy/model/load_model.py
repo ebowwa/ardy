@@ -73,6 +73,14 @@ def _build_local_text_encoder_conf(
         kwargs["quantization"] = quantization
     if device is not None:
         kwargs["device"] = device
+    peft_override = get_env_var("TEXT_ENCODER_PEFT")
+    if peft_override is not None:
+        # Fully-merged local builds (see scripts/setup_text_encoder_local.py)
+        # must load peft-free: TEXT_ENCODER_PEFT=none drops the adapter path.
+        if str(peft_override).strip().lower() in ("", "none"):
+            kwargs.pop("peft_model_name_or_path", None)
+        else:
+            kwargs["peft_model_name_or_path"] = peft_override
     return {
         "_target_": preset["target"],
         **kwargs,

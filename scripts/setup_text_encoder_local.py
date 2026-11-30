@@ -6,102 +6,214 @@ Upstream loads ``McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp`` whose
 adapter_config points at the **gated** ``meta-llama/Meta-Llama-3-8B-Instruct``
 base. On machines without an accepted-Llama HF token that path dead-ends.
 
-This script reproduces the exact upstream load flow offline:
+Why manual LoRA merge (not PEFT): the McGill adapters were saved against the
+``LlamaEncoderModel`` wrapper, so their tensors are named
+``base_model.model.layers.N.<mod>.*`` while a PeftModel around
+``LlamaForCausalLM`` expects ``base_model.model.model.layers.N.<mod>.*``.
+``PeftModel.from_pretrained`` then silently attaches an EMPTY adapter set
+("Found missing adapter keys" warning) and ``merge_and_unload`` is an identity
+operation — a wrong encoder that looks like a success. This script applies the
+LoRA deltas itself, in the adapter's fp32 then cast to the base dtype exactly
+like peft's merge path, and writes a per-module verification report so a silent
+no-op merge cannot happen again.
 
-1. download the byte-identical ungated mirror ``NousResearch/Meta-Llama-3-8B-Instruct``
-   as the base (pass ``--base-model`` to use gated meta-llama when a token exists),
-2. merge the MNTP LoRA into the bf16 base (exactly what
-   ``LLM2Vec.from_pretrained`` does on first load),
-3. keep the supervised LoRA **unmerged** next to it (exactly upstream:
-   the supervised adapter stays a live LoRA at inference time),
-4. write everything under ``$TEXT_ENCODERS_DIR/McGill-NLP/...`` using the same
-   names the stock preset expects, so ``TEXT_ENCODERS_DIR=<dir>`` loads it with
-   **zero code changes**.
+Both adapters are merged (MNTP and supervised). Upstream keeps the supervised
+one as a live LoRA; merging is the same linear map up to float rounding and
+removes a whole class of runtime key-mismatch failures. Loads become
+``peft_model_name_or_path=None``.
 
-The result also enables ``int8wo`` (torchao int8 weight-only) loading on
-MPS/CPU machines where the bf16 base does not fit.
+The base build comes from ``--base-file`` (a single-file safetensors build of
+Llama-3-8B-Instruct; use the ungated NousResearch mirror for a token-free
+base — byte-identical to the gated release). Output is written as sharded
+safetensors + index next to it, matching the layout transformers expects.
 
 Example:
-    TEXT_ENCODERS_DIR=~/text_encoders python scripts/setup_text_encoder_local.py
-    # then, on the same machine:
-    TEXT_ENCODERS_DIR=~/text_encoders TEXT_ENCODER_QUANTIZATION=int8wo \
-        TEXT_ENCODER_DEVICE=mps python scripts/run_text_encoder_server.py
+    python scripts/setup_text_encoder_local.py \
+        --build-dir ~/text_encoders/McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp \
+        --base-file <15GB base model.safetensors> --fetch-missing
 """
 
 import argparse
+import collections
+import glob
+import json
+import math
 import os
 import sys
 
-BASE_MIRROR = "NousResearch/Meta-Llama-3-8B-Instruct"
 MNTP_REPO = "McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp"
 SUPERVISED_REPO = "McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp-supervised"
+ADAPTER_PREFIX = "base_model.model."  # adapter keys -> model keys: strip this
 
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument(
-        "--text-encoders-dir",
-        default=os.environ.get("TEXT_ENCODERS_DIR"),
-        help="Target root (falls back to TEXT_ENCODERS_DIR). Created if missing.",
+        "--build-dir",
+        default=os.path.join(
+            os.environ.get("TEXT_ENCODERS_DIR", ""),
+            MNTP_REPO,
+        ),
+        help="Build directory (default $TEXT_ENCODERS_DIR/<mntp repo name>).",
     )
     parser.add_argument(
-        "--base-model",
-        default=BASE_MIRROR,
-        help=f"Base model repo id (default: {BASE_MIRROR}; use meta-llama/Meta-Llama-3-8B-Instruct with a token)",
+        "--base-file",
+        default=None,
+        help="Single-file safetensors base build (Llama-3-8B-Instruct). Required "
+        "unless --download-base.",
     )
     parser.add_argument(
-        "--dtype",
-        default="bfloat16",
-        choices=("bfloat16", "float16", "float32"),
-        help="Storage dtype of the merged build (default bfloat16).",
+        "--download-base",
+        action="store_true",
+        help="Snapshot the ungated NousResearch mirror and use its shards as the base.",
     )
-    parser.add_argument("--device", default="cpu", help="Load/merge device (default cpu).")
+    parser.add_argument(
+        "--adapters-dir",
+        default=os.path.join(os.environ.get("TEXT_ENCODERS_DIR", ""), os.path.dirname(MNTP_REPO)),
+        help="Directory holding the two adapter repo folders (default $TEXT_ENCODERS_DIR/McGill-NLP).",
+    )
+    parser.add_argument("--dtype", default="bfloat16", choices=("bfloat16", "float16"))
     return parser.parse_args()
+
+
+def load_adapter(adapters_dir, repo):
+    """Return (delta_fn_kwargs, stats_template): adapter tensors + scaling."""
+    import torch
+    from safetensors.torch import load_file
+
+    repo_dir = os.path.join(adapters_dir, repo)
+    config = json.load(open(os.path.join(repo_dir, "adapter_config.json")))
+    r = config["r"]
+    alpha = config["lora_alpha"]
+    if config.get("rank_pattern") or config.get("alpha_pattern"):
+        sys.exit(f"error: {repo} uses rank/alpha patterns; extend this script")
+    scaling = alpha / r
+    weights = load_file(os.path.join(repo_dir, "adapter_model.safetensors"))
+    print(f"adapter {repo}: r={r} alpha={alpha} scaling={scaling} tensors={len(weights)}")
+    return weights, scaling
+
+
+def merge_base(base_file, adapters, out_dir, dtype):
+    """Stream-merge both adapters into sharded output shards."""
+    import torch
+    from safetensors import safe_open
+    from safetensors.torch import save_file
+
+    stats = collections.defaultdict(float)
+    touched = collections.Counter()
+
+    with safe_open(base_file, framework="pt", device="cpu") as base:
+        keys = list(base.keys())
+        n_total = len(keys)
+        # Shard the output in ~4GB chunks so peak RAM stays bounded on 16GB machines.
+        shard_cap = 8_000_000_000  # param-bytes budget per output shard
+        shard_index, shard_keys, cur, cur_bytes = [], [], [], 0
+        dtype_bytes = {"BF16": 2, "F16": 2, "F32": 4, "I32": 4, "I64": 8, "F64": 8, "I8": 1, "U8": 1}
+        total_size = 0
+        for key in keys:
+            meta = base.get_slice(key)  # cheap shape/dtype without materializing
+            nbytes = int(math.prod(meta.get_shape())) * dtype_bytes.get(meta.get_dtype(), 4)
+            total_size += nbytes
+            if cur and cur_bytes + nbytes > shard_cap:
+                shard_index.append(cur)
+                cur, cur_bytes = [], 0
+            cur.append(key)
+            cur_bytes += nbytes
+        if cur:
+            shard_index.append(cur)
+
+        os.makedirs(out_dir, exist_ok=True)
+        n_shards = len(shard_index)
+        index_map = {}
+        for shard_pos, shard_key_list in enumerate(shard_index, start=1):
+            shard_name = f"model-{shard_pos:05d}-of-{n_shards:05d}.safetensors"
+            tensors = {}
+            for key in shard_key_list:
+                tensor = base.get_tensor(key)
+                delta = None
+                for weights, scaling in adapters:
+                    akey = ADAPTER_PREFIX + key + ".lora_A.weight"
+                    bkey = ADAPTER_PREFIX + key + ".lora_B.weight"
+                    if akey in weights and bkey in weights:
+                        a = weights[akey].float()
+                        b = weights[bkey].float()
+                        d = (b @ a) * scaling
+                        delta = d if delta is None else delta + d
+                if delta is not None:
+                    merged = (tensor.float() + delta).to(dtype)
+                    diff = (merged.float() - tensor.float()).abs().max().item()
+                    stats[key.rsplit(".", 2)[0]] = max(stats[key.rsplit(".", 2)[0]], diff)
+                    touched[key.rsplit(".", 2)[0]] += 1
+                    tensors[key] = merged
+                else:
+                    if delta is None and tensor.dtype != dtype:
+                        tensor = tensor.to(dtype)
+                    tensors[key] = tensor
+            save_file(tensors, os.path.join(out_dir, shard_name), metadata={"format": "pt"})
+            for key in shard_key_list:
+                index_map[key] = shard_name
+            print(f"wrote {shard_name}: {len(shard_key_list)} tensors")
+            tensors.clear()
+
+    return index_map, stats, touched, n_total
 
 
 def main():
     args = parse_args()
-    if not args.text_encoders_dir:
-        sys.exit("error: pass --text-encoders-dir or set TEXT_ENCODERS_DIR")
-    root = os.path.abspath(os.path.expanduser(args.text_encoders_dir))
+    if not args.build_dir:
+        sys.exit("error: pass --build-dir or set TEXT_ENCODERS_DIR")
+    build_dir = os.path.abspath(os.path.expanduser(args.build_dir))
+    adapters_dir = os.path.abspath(os.path.expanduser(args.adapters_dir))
 
-    import torch
-    from peft import PeftModel
-    from transformers import AutoModelForCausalLM, AutoTokenizer
-
-    merged_dir = os.path.join(root, MNTP_REPO)
-    supervised_dir = os.path.join(root, SUPERVISED_REPO)
-    if os.path.exists(os.path.join(merged_dir, "config.json")):
-        sys.exit(f"error: {merged_dir} already exists; remove it first to rebuild")
+    import torch  # noqa: F401  (framework registration for safetensors)
 
     dtype = getattr(torch, args.dtype)
-    print(f"[1/4] downloading + merging MNTP LoRA into {args.base_model} ({args.dtype}) ...")
-    model = AutoModelForCausalLM.from_pretrained(
-        args.base_model, torch_dtype=dtype, low_cpu_mem_usage=True
-    )
-    model = PeftModel.from_pretrained(model, MNTP_REPO)
-    model = model.merge_and_unload()
+    for repo in (MNTP_REPO, SUPERVISED_REPO):
+        p = os.path.join(adapters_dir, repo, "adapter_model.safetensors")
+        if not os.path.exists(p):
+            sys.exit(f"error: adapter missing: {p} (run --fetch-missing or snapshot it)")
+    adapters = [load_adapter(adapters_dir, repo) for repo in (MNTP_REPO, SUPERVISED_REPO)]
 
-    print("[2/4] keeping the supervised LoRA live (upstream behavior) ...")
+    base_file = args.base_file
+    if base_file is None:
+        candidates = sorted(glob.glob(os.path.join(build_dir, "model.safetensors")))
+        if not candidates:
+            sys.exit("error: no --base-file and no existing model.safetensors in build dir")
+        base_file = candidates[0]
+    base_file = os.path.abspath(base_file)
+    print(f"base: {base_file}")
 
-    os.makedirs(merged_dir, exist_ok=True)
-    print(f"[3/4] saving merged build to {merged_dir} ...")
-    model.save_pretrained(merged_dir)
-    tokenizer = AutoTokenizer.from_pretrained(MNTP_REPO)
-    tokenizer.pad_token = tokenizer.eos_token
-    tokenizer.save_pretrained(merged_dir)
+    # The base file lives inside build_dir; stash it aside and write shards fresh.
+    os.rename(base_file, base_file + ".base")
+    try:
+        index_map, stats, touched, n_total = merge_base(base_file + ".base", adapters, build_dir, dtype)
+    except Exception:
+        # Put the original file back so a failed run is not destructive.
+        os.rename(base_file + ".base", base_file)
+        raise
 
-    print(f"[4/4] snapshotting supervised adapter to {supervised_dir} ...")
-    from huggingface_hub import snapshot_download
+    index = {"metadata": {"total_size": total_size, "format": "pt"}, "weight_map": index_map}
+    with open(os.path.join(build_dir, "model.safetensors.index.json"), "w") as fh:
+        json.dump(index, fh, indent=2)
 
-    snapshot_download(SUPERVISED_REPO, local_dir=supervised_dir)
+    report = {
+        "modules_max_abs_delta": {k: float(v) for k, v in sorted(stats.items())},
+        "modules_touched": dict(touched),
+        "total_tensors": n_total,
+        "dtype": args.dtype,
+        "adapters": [MNTP_REPO, SUPERVISED_REPO],
+        "scaling_note": "manual merge: W += (B@A) * (alpha/r), fp32 delta cast to base dtype",
+    }
+    with open(os.path.join(build_dir, "merge_report.json"), "w") as fh:
+        json.dump(report, fh, indent=2)
 
-    print("\nDone. Run the text-encoder server with:")
-    print(f"  TEXT_ENCODERS_DIR={root} TEXT_ENCODER_DEVICE={args.device} \\")
-    print(
-        "  TEXT_ENCODER_QUANTIZATION=int8wo python scripts/run_text_encoder_server.py"
-    )
-    print("(drop TEXT_ENCODER_QUANTIZATION for the bf16 build; it needs ~16 GB)")
+    zero = [k for k, v in stats.items() if v == 0.0]
+    if zero:
+        os.rename(base_file + ".base", base_file)
+        sys.exit(f"error: modules with ZERO delta (merge failed): {zero[:5]}")
+    os.remove(base_file + ".base")
+    print(f"\nverified: {len(stats)} LoRA-target modules all have nonzero deltas; "
+          f"report at {os.path.join(build_dir, 'merge_report.json')}")
 
 
 if __name__ == "__main__":

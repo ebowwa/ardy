@@ -206,3 +206,31 @@ def test_llm2vec_int8wo_passes_torchao_config_and_moves_after_load():
     loaded.to.assert_called_once_with("mps")
     assert encoder._device == "mps"
     assert encoder.to(device="mps") is encoder
+
+
+def test_text_encoder_peft_none_drops_adapter_path():
+    encoder = Mock()
+    encoder.to.return_value = encoder
+
+    with (
+        patch.object(load_model, "instantiate_from_dict", return_value=encoder) as instantiate,
+        patch.dict("os.environ", {"TEXT_ENCODER_PEFT": "none"}),
+    ):
+        load_model.load_text_encoder(mode="local", device="cpu")
+
+    conf = instantiate.call_args.args[0]
+    assert "peft_model_name_or_path" not in conf
+
+
+def test_text_encoder_peft_override_sets_adapter_path():
+    encoder = Mock()
+    encoder.to.return_value = encoder
+
+    with (
+        patch.object(load_model, "instantiate_from_dict", return_value=encoder) as instantiate,
+        patch.dict("os.environ", {"TEXT_ENCODER_PEFT": "custom/adapter"}),
+    ):
+        load_model.load_text_encoder(mode="local", device="cpu")
+
+    conf = instantiate.call_args.args[0]
+    assert conf["peft_model_name_or_path"] == "custom/adapter"

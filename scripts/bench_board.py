@@ -73,10 +73,10 @@ def main():
     model.text_encoder = stub_text_encoder
 
     if args.quantization == "torchao-int8wo":
-        from torchao.quantization import int8_weight_only, quantize_
+        from torchao.quantization import Int8WeightOnlyConfig, quantize_
 
         t0 = time.time()
-        quantize_(model.denoiser, int8_weight_only())
+        quantize_(model.denoiser, Int8WeightOnlyConfig())
         print(f"denoiser int8wo quantization: {time.time() - t0:.1f}s")
 
     fps = model.motion_rep.fps
@@ -91,6 +91,7 @@ def main():
 
     pad_mask = length_to_mask(lengths)
     first_heading = torch.zeros(len(texts), device=args.device)
+    motion_mask, observed_motion = None, None
 
     rates = []
     identity = None
@@ -104,6 +105,8 @@ def main():
                 num_denoising_steps=steps,
                 pad_mask=pad_mask,
                 first_heading_angle=first_heading,
+                motion_mask=motion_mask,
+                observed_motion=observed_motion,
                 cfg_weight=args.cfg_weight,
             )
             output = model.motion_rep.inverse(motion, is_normalized=True)
