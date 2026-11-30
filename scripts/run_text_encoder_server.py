@@ -16,17 +16,24 @@ DEFAULT_TEXT = "A person walks and falls to the ground."
 DEFAULT_SERVER_NAME = "0.0.0.0"
 DEFAULT_SERVER_PORT = 9550
 DEFAULT_TMP_FOLDER = "/tmp/text_encoder/"
+DEFAULT_CACHE_DIR = os.path.expanduser("~/.cache/ardy/text_embeddings")
 
 
 class DemoWrapper:
-    def __init__(self, text_encoder, tmp_folder):
+    def __init__(self, text_encoder, tmp_folder, cache=None):
         self.text_encoder = text_encoder
         self.tmp_folder = tmp_folder
+        self.cache = cache
 
     def __call__(self, text, filename, progress=gr.Progress()):
-        # Compute text embedding
-        tensor, length = self.text_encoder(text)
-        embedding = tensor[:length]
+        # Compute text embedding (optionally through the disk-backed cache:
+        # repeated prompts skip the encoder entirely).
+        if self.cache is not None:
+            tensor, lengths = self.cache.get_or_encode([text], self.text_encoder)
+            embedding = tensor[0, : lengths[0]]
+        else:
+            tensor, length = self.text_encoder(text)
+            embedding = tensor[:length]
         embedding = embedding.cpu().numpy()
 
         # Save text embedding
@@ -79,6 +86,16 @@ def parse_args():
         help="Local encoder weight quantization: 'int8' is bitsandbytes (CUDA only); "
         "'int8wo' is torchao weight-only (MPS/CPU/CUDA).",
     )
+    parser.add_argument(
+        "--cache-dir",
+        default=_get_env("TEXT_ENCODER_CACHE_DIR", DEFAULT_CACHE_DIR),
+        help="Disk cache for prompt embeddings (default ~/.cache/ardy/text_embeddings).",
+    )
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Disable the embedding cache (encode every prompt).",
+    )
     return parser.parse_args()
 
 
@@ -92,7 +109,18 @@ def main():
         device=args.device,
         quantization=args.quantization,
     )
-    demo_wrapper_fn = DemoWrapper(text_encoder, args.tmp_folder)
+
+    cache = None
+    if not args.no_cache:
+        from scripts.interactive_demo.embedding_cache import EmbeddingCache
+
+        # Namespace by quantization so an int8 build can never serve a bf16
+        # prompt's embedding (and vice versa) — the versioned-key rule.
+        namespace = f"llm2vec-mntp-supervised:{args.quantization or 'bf16'}"
+        cache = EmbeddingCache(cache_dir=args.cache_dir, namespace=namespace)
+        print(f"embedding cache: {args.cache_dir} (namespace {namespace})")
+
+    demo_wrapper_fn = DemoWrapper(text_encoder, args.tmp_folder, cache=cache)
 
     with gr.Blocks(title="Text encoder", css=css, theme=theme) as demo:
         gr.Markdown("# Text encoder: LLM2Vec")
