@@ -282,7 +282,8 @@ class ORTDenoiser:
     the feed logic is unchanged.
     """
 
-    def __init__(self, onnx_path, inner, threads=8, twopass_path=None, threepass=True):
+    def __init__(self, onnx_path, inner, threads=8, twopass_path=None, threepass=True,
+                 cstrcap_path=None):
         import onnxruntime as ort
 
         # Capture the light runtime attributes (ardy_model.py
@@ -315,6 +316,24 @@ class ORTDenoiser:
                 print(f"[denoiser] 2-pass session unavailable ({type(e).__name__}: {e}); "
                       f"every step uses the 3-pass graph", flush=True)
                 self.twopass_path = None
+        # CONSTRAINT-CAPABLE session (export_denoiser_ort_constraintcap.py): the same
+        # CFG wrapper with motion_mask/observed_motion traced as RUNTIME inputs. When
+        # present, constraint requests run ORT directly instead of swapping the torch
+        # CFG wrapper in per request. Safe for plain requests too (gate 0:
+        # scripts/experiments/gate0_zeros_vs_none.py — zero masks are bit-identical
+        # to None in torch), but plain traffic keeps the existing 2/3-pass sessions
+        # and md5 contract; only requests that actually carry constraint tensors
+        # route here.
+        self.session_cstrcap = None
+        self.cstrcap_calls = 0
+        if cstrcap_path:
+            try:
+                self.session_cstrcap = ort.InferenceSession(cstrcap_path, so, providers=["CPUExecutionProvider"])
+                print(f"[denoiser] constraint-capable session ready: {cstrcap_path}", flush=True)
+            except Exception as e:  # constraint requests fall back to the torch swap
+                print(f"[denoiser] constraint-capable session unavailable ({type(e).__name__}: {e}); "
+                      f"constraint requests keep the torch swap", flush=True)
+                self.session_cstrcap = None
         if self.session is None and self.session_2pass is None:
             raise RuntimeError("no ONNX session could be built")
         # NOTE: the graphs intentionally differ in input sets -- the traced 3-pass graph
@@ -374,6 +393,11 @@ class ORTDenoiser:
                 "cfg_weight_cstr != 0 requires the 3-pass session, which is not resident "
                 "(2-pass-only configuration); refusing to silently drop the guidance term."
             )
+        if (motion_mask is not None or observed_motion is not None) and self.session_cstrcap is not None:
+            # Constraint tensors present: the constraint-capable session takes them as
+            # runtime inputs, replacing the torch swap entirely for this call.
+            session = self.session_cstrcap
+            self.cstrcap_calls += 1
         feed = {}
         for name in (i.name for i in session.get_inputs()):
             t = values[name]
@@ -419,8 +443,10 @@ def _maybe_apply_ort(model, resolved: str, onnx_path=None):
         return "torch", None
     onnx_path = onnx_path or os.path.join(ORT_DIR, resolved, "denoiser_fp32.onnx")
     twopass_path = os.path.join(os.path.dirname(onnx_path), "denoiser_fp32_2pass.onnx")
+    cstrcap_path = os.path.join(os.path.dirname(onnx_path), "denoiser_fp32_constraintcap.onnx")
     has_3pass = os.path.exists(onnx_path)
     has_2pass = os.path.exists(twopass_path) and ORT_TWOPASS_ENABLED
+    has_cstrcap = os.path.exists(cstrcap_path)
     if not has_3pass and not has_2pass:
         return "torch", None
     try:
@@ -430,6 +456,7 @@ def _maybe_apply_ort(model, resolved: str, onnx_path=None):
             threads=torch.get_num_threads(),
             twopass_path=twopass_path if has_2pass else None,
             threepass=not ORT_ONE_SESSION,
+            cstrcap_path=cstrcap_path if has_cstrcap else None,
         )
         model._modules["denoiser"] = shim
         # HybridMotionConverter.from_model() kept its own reference to the torch
@@ -445,6 +472,8 @@ def _maybe_apply_ort(model, resolved: str, onnx_path=None):
     sessions = "3-pass" if shim.session is not None else ""
     if shim.session_2pass is not None:
         sessions = (sessions + "+2-pass" if sessions else "2-pass")
+    if shim.session_cstrcap is not None:
+        sessions = (sessions + "+constraintcap" if sessions else "constraintcap")
     print(f"[model] denoiser sessions: {sessions or 'none'}", flush=True)
     return "ort-fp32", shim.twopass_path or onnx_path
 
@@ -674,10 +703,17 @@ def generate_one(model, resolved: str, prompt: str, duration: float, seed: int,
 
     shim = model._modules.get("denoiser")
     twopass_before = getattr(shim, "twopass_calls", 0)
-    restore_token = _swap_in_torch_denoiser(model) if constraint_lst else None
+    # Constraint requests run the torch CFG wrapper (the plain graphs bake out the
+    # constraint inputs) UNLESS the constraint-capable session is resident, in which
+    # case the ORT shim takes the real motion_mask/observed_motion directly.
+    cstrcap_ready = (
+        constraint_lst and isinstance(shim, ORTDenoiser)
+        and getattr(shim, "session_cstrcap", None) is not None
+    )
+    restore_token = _swap_in_torch_denoiser(model) if (constraint_lst and not cstrcap_ready) else None
     ran_torch = restore_token is not None
-    t_model = time.perf_counter()
-    try:
+
+    def _generate_and_decode():
         with torch.no_grad():
             motion = model(
                 texts,
@@ -690,7 +726,27 @@ def generate_one(model, resolved: str, prompt: str, duration: float, seed: int,
                 cfg_weight=cfg_weight,
                 crop_history_length=crop_history_frames,
             )
-            output = model.motion_rep.inverse(motion, is_normalized=True)
+            return model.motion_rep.inverse(motion, is_normalized=True)
+
+    t_model = time.perf_counter()
+    try:
+        output = _generate_and_decode()
+    except Exception:
+        if not (constraint_lst and not ran_torch):
+            raise
+        # constraint-capable session failed mid-request: fall back to the torch CFG
+        # wrapper (pre-change behavior). Seeding is reset so the retry replays the
+        # exact noise sequence; the failed ORT attempt leaves no model state behind.
+        print("[constraints] constraint-capable ORT failed; falling back to the torch CFG wrapper",
+              flush=True)
+        seed_everything(seed)
+        restore_token = _swap_in_torch_denoiser(model)
+        ran_torch = restore_token is not None
+        try:
+            output = _generate_and_decode()
+        finally:
+            _restore_denoiser(model, restore_token)
+            restore_token = None
     finally:
         _restore_denoiser(model, restore_token)
     encode_s = float(getattr(model.text_encoder, "last_encode_s", 0.0) or 0.0)
@@ -917,9 +973,15 @@ def stream_next(session: dict) -> dict:
             f"({session['total_frames']} frames); start a new session to continue", 409)
 
     constrained = session["motion_mask"] is not None
+    shim = model._modules.get("denoiser")
+    cstrcap_ready = (
+        constrained and isinstance(shim, ORTDenoiser)
+        and getattr(shim, "session_cstrcap", None) is not None
+    )
     restore_token = None
-    if constrained:
-        # Constraint sessions run the torch CFG wrapper per chunk (the ORT graphs
+    ran_torch = False
+    if constrained and not cstrcap_ready:
+        # Constraint sessions run the torch CFG wrapper per chunk (the plain graphs
         # bake out motion_mask/observed_motion); the shim is restored right after
         # the window so plain work keeps its backend and md5 contract.
         restore_token = _swap_in_torch_denoiser(model)
@@ -929,6 +991,28 @@ def stream_next(session: dict) -> dict:
     history_end_frame = k * H  # init_history_len is 0 for from-scratch streams
     history_start_frame = 0 if crop is None else max(0, history_end_frame - crop)
     total_frames = (k + 1) * H  # the growing total the fixed-length loop would see
+
+    def _run_window(motion_mask, observed_motion, window_total_frames):
+        # The window body only reads session state and returns fresh tensors, so a
+        # failed constraint-capable ORT window can be retried on the torch wrapper
+        # without leaving partial state behind (session updates happen after this
+        # function succeeds).
+        return model._generate_window(
+            session["history_sequence"],
+            session["global_transl"],
+            history_start_frame,
+            history_end_frame,
+            window_total_frames,
+            session["text_feat"],
+            session["text_pad_mask"],
+            session["first_heading_angle"],
+            motion_mask,
+            observed_motion,
+            session["steps_tensor"],
+            session["cfg_weight"],
+            session["indices"],
+            progress_bar=lambda it: it,  # no tqdm inside a server
+        )
 
     try:
         with torch.no_grad():
@@ -952,22 +1036,18 @@ def stream_next(session: dict) -> dict:
                 window_total_frames = total_frames
                 motion_mask = None
                 observed_motion = None
-            history_sequence = model._generate_window(
-                session["history_sequence"],
-                session["global_transl"],
-                history_start_frame,
-                history_end_frame,
-                window_total_frames,
-                session["text_feat"],
-                session["text_pad_mask"],
-                session["first_heading_angle"],
-                motion_mask,
-                observed_motion,
-                session["steps_tensor"],
-                session["cfg_weight"],
-                session["indices"],
-                progress_bar=lambda it: it,  # no tqdm inside a server
-            )
+            try:
+                history_sequence = _run_window(motion_mask, observed_motion, window_total_frames)
+            except Exception:
+                if not (constrained and not ran_torch):
+                    raise
+                # constraint-capable session failed on this window: one retry on the
+                # torch CFG wrapper (session state untouched on failure).
+                print(f"[stream {session['session_id']}] constraint-capable ORT failed; "
+                      f"falling back to the torch CFG wrapper", flush=True)
+                restore_token = _swap_in_torch_denoiser(model)
+                ran_torch = restore_token is not None
+                history_sequence = _run_window(motion_mask, observed_motion, window_total_frames)
             generation_len = torch.ones(1, device=model.device, dtype=torch.long) * H
             center_frame_index = (history_end_frame + generation_len - 1).clamp(min=0)
             history_sequence, center_pos, new_root_motion = model._recenter_history(
@@ -1072,9 +1152,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/health"):
             shim = getattr(STATE["model"], "_modules", {}).get("denoiser") if STATE["model"] else None
-            # Constraint requests run the torch CFG wrapper (the ORT graphs bake out
-            # the constraint inputs), so report whether the torch weights are held.
+            # Constraint requests run the torch CFG wrapper (the plain graphs bake out
+            # the constraint inputs) OR the constraint-capable ORT session when it is
+            # resident; report both.
             torch_held = shim is None or bool(getattr(shim, "torch_denoiser", None) is not None)
+            cstrcap_ready = bool(getattr(shim, "session_cstrcap", None) is not None)
             self._send({
                 "status": "ok",
                 "model": STATE["resolved"],
@@ -1082,7 +1164,8 @@ class Handler(BaseHTTPRequestHandler):
                 "busy": GEN_LOCK.locked(),
                 "denoiser_backend": STATE["backend"],
                 "denoiser_2pass": bool(getattr(shim, "session_2pass", None) is not None),
-                "constraints_ready": bool(torch_held),
+                "constraintcap_ort": cstrcap_ready,
+                "constraints_ready": bool(torch_held or cstrcap_ready),
                 "streams_active": len(SESSIONS),
             })
         else:
