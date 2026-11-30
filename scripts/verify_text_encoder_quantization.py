@@ -49,6 +49,12 @@ def parse_args():
     )
     parser.add_argument("--threshold", type=float, default=0.995)
     parser.add_argument("--out", default="text_encoder_quant_check.json", help="JSON results path.")
+    parser.add_argument(
+        "--reference-cache",
+        default=None,
+        help="npz file to store/reuse the bf16 reference embeddings (the reference "
+        "pass is the slow one; reuse it across candidate runs).",
+    )
     parser.add_argument("--text-encoders-dir", default=None, help="TEXT_ENCODERS_DIR override for the candidate load.")
     return parser.parse_args()
 
@@ -79,21 +85,33 @@ def build_encoder(quantization, device, merged_dir, supervised_dir, text_encoder
 
 def main():
     args = parse_args()
-    import numpy as np
     import torch
 
     results = {"threshold": args.threshold, "prompts": PROBE_PROMPTS, "entries": {}}
 
-    print(f"reference: {args.merged_dir} (bf16 cpu) + supervised={args.supervised_dir}")
-    reference = build_encoder(None, "cpu", args.merged_dir, args.supervised_dir, None)
-    ref_embeds = []
-    t0 = time.time()
-    for prompt in PROBE_PROMPTS:
-        tensor, length = reference(prompt)
-        ref_embeds.append(tensor[:length].float().numpy())
-    print(f"reference encoded {len(PROBE_PROMPTS)} prompts in {time.time() - t0:.1f}s")
-    # Free the 16 GB reference before loading the candidate.
-    del reference
+    import numpy as np
+
+    ref_embeds = None
+    if args.reference_cache and os.path.exists(args.reference_cache):
+        cached = np.load(args.reference_cache)
+        if len(cached.files) == len(PROBE_PROMPTS):
+            ref_embeds = [cached[k] for k in cached.files]
+            print(f"reference: loaded {len(ref_embeds)} embeddings from cache {args.reference_cache}")
+    if ref_embeds is None:
+        print(f"reference: {args.merged_dir} (bf16 cpu) + supervised={args.supervised_dir}")
+        reference = build_encoder(None, "cpu", args.merged_dir, args.supervised_dir, None)
+        ref_embeds = []
+        t0 = time.time()
+        for prompt in PROBE_PROMPTS:
+            tensor, length = reference(prompt)
+            length = length[0] if isinstance(length, (list, tuple)) else length
+            ref_embeds.append(tensor[:length].float().numpy())
+        print(f"reference encoded {len(PROBE_PROMPTS)} prompts in {time.time() - t0:.1f}s")
+        if args.reference_cache:
+            np.savez(args.reference_cache, **{f"p{i}": e for i, e in enumerate(ref_embeds)})
+            print(f"reference cached to {args.reference_cache}")
+        # Free the 16 GB reference before loading the candidate.
+        del reference
 
     if args.candidate_url:
         from ardy.model.text_encoder_api import TextEncoderAPI
@@ -103,7 +121,8 @@ def main():
         candidate_embeds = []
         t0 = time.time()
         for prompt in PROBE_PROMPTS:
-            tensor, length = candidate(prompt)
+            tensor, lengths = candidate(prompt)
+            length = lengths[0] if isinstance(lengths, (list, tuple)) else lengths
             candidate_embeds.append(tensor[:length].float().numpy())
         encode_time = time.time() - t0
         print(f"candidate encoded {len(PROBE_PROMPTS)} prompts in {encode_time:.1f}s (server)")
@@ -115,7 +134,8 @@ def main():
         candidate_embeds = []
         t0 = time.time()
         for prompt in PROBE_PROMPTS:
-            tensor, length = candidate(prompt)
+            tensor, lengths = candidate(prompt)
+            length = lengths[0] if isinstance(lengths, (list, tuple)) else lengths
             candidate_embeds.append(tensor[:length].float().numpy())
         encode_time = time.time() - t0
         print(f"candidate encoded {len(PROBE_PROMPTS)} prompts in {encode_time:.1f}s")
