@@ -132,18 +132,28 @@ class ORTDenoiser:
     """Drop-in replacement for model.denoiser (the CFG wrapper): forwards to ONNX Runtime.
 
     Copied from scripts/experiments/bench_ort_board.py (the trial that passed the
-    identity gate: cosine >= 0.9999999999998 vs torch). Attribute access is proxied
-    to the wrapped module so code like ``model.denoiser.latent_embedding_dim`` keeps
-    working. Inputs arrive in the wrapper's forward order (see denoising_step call
-    site); None motion_mask/observed_motion are skipped (they were baked out of the
-    graph at export time), and one graph serves every denoising step because
-    ``timesteps`` stayed a runtime input.
+    identity gate: cosine >= 0.9999999999998 vs torch). The torch module is captured
+    only long enough to read the light runtime attributes (motion_rep, token/frame
+    dims), then released — the ONNX session is the compute, so ~0.6 GB of fp32
+    weights per resident model are not held. Inputs arrive in the wrapper's forward
+    order (see denoising_step call site); None motion_mask/observed_motion are
+    skipped (they were baked out of the graph at export time), and one graph serves
+    every denoising step because ``timesteps`` stayed a runtime input.
     """
 
     def __init__(self, onnx_path, inner, threads=8):
         import onnxruntime as ort
 
-        self._inner = inner
+        # Capture the light attributes the codebase reads at runtime (ardy_model.py
+        # and latent_utils.py: motion_rep / num_frames_per_token / nframe_root_dim /
+        # latent_embedding_dim; train/eval via the eval/train methods below), then
+        # RELEASE the torch module: the ONNX session is the compute now, and the
+        # fp32 weights (~0.6 GB per resident model) need not stay in RAM. The only
+        # runtime access that would need the torch module is denoiser.model inside
+        # ArdyModel.warmup() — a torch.compile warm-up utility that ORT replaces.
+        for name in ("motion_rep", "num_frames_per_token", "nframe_root_dim", "latent_embedding_dim"):
+            setattr(self, name, getattr(inner, name))
+        del inner
         so = ort.SessionOptions()
         so.intra_op_num_threads = threads
         so.inter_op_num_threads = 1
@@ -153,8 +163,24 @@ class ORTDenoiser:
         self.input_names = [i.name for i in self.session.get_inputs()]
         self.calls = 0
 
+    def eval(self):
+        return self
+
+    def train(self, mode=True):
+        return self
+
+    def parameters(self, recurse=True):
+        return iter(())
+
+    def children(self):
+        return iter(())
+
     def __getattr__(self, name):
-        return getattr(self._inner, name)
+        raise AttributeError(
+            f"ORTDenoiser released the torch denoiser after building the session; "
+            f"'{name}' is not available (captured: motion_rep, num_frames_per_token, "
+            f"nframe_root_dim, latent_embedding_dim; __call__/eval/train/parameters)."
+        )
 
     def __call__(
         self,
@@ -215,8 +241,16 @@ def _maybe_apply_ort(model, resolved: str):
     if not os.path.exists(onnx_path):
         return "torch", None
     try:
-        model._modules["denoiser"] = ORTDenoiser(
+        shim = ORTDenoiser(
             onnx_path, model.denoiser, threads=torch.get_num_threads())
+        model._modules["denoiser"] = shim
+        # HybridMotionConverter.from_model() kept its own reference to the torch
+        # wrapper, which alone would keep the ~0.6 GB of fp32 weights resident.
+        # The hybrid only reads light attributes off denoiser (motion_rep,
+        # num_frames_per_token, nframe_root_dim — all carried by the shim), so
+        # point it at the shim too and let the torch weights free.
+        if getattr(model, "hybrid", None) is not None:
+            model.hybrid.denoiser = shim
     except Exception as e:
         print(f"[model] ORT denoiser unavailable ({type(e).__name__}: {e}); using torch", flush=True)
         return "torch", None
