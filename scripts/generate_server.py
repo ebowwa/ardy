@@ -296,7 +296,7 @@ def _maybe_apply_ort(model, resolved: str, onnx_path=None):
     ORTDenoiser docstring for the identity argument). ARDY_ORT_ONE_SESSION=1 skips the
     3-pass build to save ~0.6 GB, making 2-pass the resident default.
     """
-    if not ORT_DIR:
+    if not ORT_DIR and not onnx_path:
         return "torch", None
     onnx_path = onnx_path or os.path.join(ORT_DIR, resolved, "denoiser_fp32.onnx")
     twopass_path = os.path.join(os.path.dirname(onnx_path), "denoiser_fp32_2pass.onnx")
