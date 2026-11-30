@@ -12,28 +12,31 @@ def test_client_uses_patient_http_timeout():
 
     kwargs = client_cls.call_args.kwargs
     assert kwargs["verbose"] is False
-    assert kwargs["httpx_kwargs"]["timeout"].timeout == TEXT_ENCODER_HTTP_TIMEOUT_S
+    assert kwargs["httpx_kwargs"]["timeout"].read == TEXT_ENCODER_HTTP_TIMEOUT_S
 
 
-def test_call_encodes_each_prompt_and_pads():
+def test_call_encodes_each_prompt_and_pads(tmp_path):
+    import numpy as np
+
     encoder = TextEncoderAPI.__new__(TextEncoderAPI)
     encoder.client = Mock()
-    encoder.client.predict.return_value = [{"value": "/tmp/emb.npy"}]
     encoder.device = "cpu"
     encoder.dtype = None
 
-    with (
-        patch("ardy.model.text_encoder_api.np.load") as load,
-        patch("ardy.model.text_encoder_api.np.zeros") as zeros,
-        patch("ardy.model.text_encoder_api.torch") as torch_mod,
-    ):
-        import numpy as np
+    paths = []
+    for i, length in enumerate((3, 1)):
+        arr = np.full((length, 4), i + 1, dtype=np.float32)
+        p = tmp_path / f"emb{i}.npy"
+        np.save(p, arr)
+        paths.append(str(p))
+    encoder.client.predict.side_effect = [{"value": p} for p in paths]
 
-        load.return_value = np.zeros((1, 4), dtype=np.float32)
-        zeros.return_value = np.zeros((1, 1, 4), dtype=np.float32)
-        torch_mod.from_numpy.return_value.to.return_value = "tensor"
-        tensor, lengths = encoder.__call__(["a", "b"])
+    tensor, lengths = encoder.__call__(["a", "b"])
 
     assert encoder.client.predict.call_count == 2
-    assert lengths == [1, 1]
-    assert tensor == "tensor"
+    assert lengths == [3, 1]
+    assert tensor.shape == (2, 3, 4)
+    # row 0 comes from the first prompt's unpadded array
+    assert tensor[0, 0, 0].item() == 1.0
+    assert tensor[1, 0, 0].item() == 2.0
+    assert tensor[1, 2, 0].item() == 0.0  # padded
