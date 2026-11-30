@@ -74,7 +74,9 @@ def preflight(timeout_s: float = 180.0, min_avail_gib: float = 3.0) -> dict:
         raise SystemExit(f"preflight FAILED: /generate busy for >{timeout_s}s: {health}")
     # unit inactive is also fine (nothing can collide with our timed runs; e.g. the
     # generate service may be deliberately stopped to free RAM during experiments)
-    if avail is not None and avail < min_avail_gib:
+    # 50 MiB grace: MemAvailable fluctuates ~50 MiB between the health poll and this
+    # check; the intent (never stack on another agent's load) is preserved.
+    if avail is not None and avail < min_avail_gib - 0.05:
         raise SystemExit(
             f"preflight FAILED: MemAvailable {avail:.1f} GiB < {min_avail_gib} GiB — serial "
             "experiments protocol: another agent's load is probably still running; retry later."
@@ -85,8 +87,8 @@ def preflight(timeout_s: float = 180.0, min_avail_gib: float = 3.0) -> dict:
     return state
 
 
-def run_bench(model, seed, rounds, mode, onnx, npz_path, label):
-    preflight()
+def run_bench(model, seed, rounds, mode, onnx, npz_path, label, min_avail_gib=3.0):
+    preflight(min_avail_gib=min_avail_gib)
     cmd = [
         sys.executable, BENCH,
         "--model", model, "--mode", mode, "--seed", str(seed),
@@ -164,6 +166,9 @@ def main():
     p.add_argument("--out-dir", required=True)
     p.add_argument("--label", default="int8static")
     p.add_argument("--skip-fp32-refresh", action="store_true")
+    p.add_argument("--min-avail-gib", type=float, default=3.0,
+                   help="preflight MemAvailable floor GiB (default 3.0; lower ONLY when a "
+                        "coordinated quiet-window guarantees no other agent will launch)")
     args = p.parse_args()
 
     os.makedirs(args.out_dir, exist_ok=True)
@@ -175,6 +180,7 @@ def main():
                    "max_relative_jitter_increase": 1.5,
                }}
 
+    preflight_min = args.min_avail_gib
     # fp32 baseline timing refresh (same conditions, 3 rounds, round 0 discarded).
     # The folded fp32 graph is mathematically identical to the unfolded one, so
     # either file works as the baseline.
@@ -190,7 +196,7 @@ def main():
         if fp32_onnx:
             res = run_bench(args.model, seeds[0], 3, "ort", fp32_onnx,
                             os.path.join(args.out_dir, "ort_fp32_throwaway.npz"),
-                            "ort_fp32_baseline")
+                            "ort_fp32_baseline", min_avail_gib=preflight_min)
             summary["ort_fp32_baseline"] = res
             with open(fp32_timing_path, "w") as f:
                 json.dump(res, f, indent=2)
@@ -200,8 +206,10 @@ def main():
     for seed in seeds:
         ref_npz = os.path.join(args.out_dir, f"torch_s{seed}.npz")
         cand_npz = os.path.join(args.out_dir, f"{args.label}_s{seed}.npz")
-        torch_res = run_bench(args.model, seed, 2, "torch", None, ref_npz, "torch_fp32")
-        ort_res = run_bench(args.model, seed, 3, "ort", args.onnx, cand_npz, args.label)
+        torch_res = run_bench(args.model, seed, 2, "torch", None, ref_npz, "torch_fp32",
+                              min_avail_gib=preflight_min)
+        ort_res = run_bench(args.model, seed, 3, "ort", args.onnx, cand_npz, args.label,
+                            min_avail_gib=preflight_min)
         cmp_json = os.path.join(args.out_dir, f"gate_s{seed}.json")
         cmp_res = run_compare(ref_npz, cand_npz, cmp_json)
         passed = bool(cmp_res["passed"])

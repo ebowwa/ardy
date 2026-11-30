@@ -1,0 +1,362 @@
+{
+  "feeds": 80,
+  "steps": 10,
+  "seeds": [
+    1234,
+    7,
+    99,
+    2025,
+    555,
+    777,
+    31337,
+    424242
+  ],
+  "sites": 48,
+  "channel_counts": {
+    "model.root_model.seqTransEncoder.layers.0.qkv": 3072,
+    "model.root_model.seqTransEncoder.layers.0.linear1": 2048,
+    "model.root_model.seqTransEncoder.layers.0.linear2": 1024,
+    "model.root_model.seqTransEncoder.layers.1.qkv": 3072,
+    "model.root_model.seqTransEncoder.layers.1.linear1": 2048,
+    "model.root_model.seqTransEncoder.layers.1.linear2": 1024,
+    "model.root_model.seqTransEncoder.layers.2.qkv": 3072,
+    "model.root_model.seqTransEncoder.layers.2.linear1": 2048,
+    "model.root_model.seqTransEncoder.layers.2.linear2": 1024,
+    "model.root_model.seqTransEncoder.layers.3.qkv": 3072,
+    "model.root_model.seqTransEncoder.layers.3.linear1": 2048,
+    "model.root_model.seqTransEncoder.layers.3.linear2": 1024,
+    "model.root_model.seqTransEncoder.layers.4.qkv": 3072,
+    "model.root_model.seqTransEncoder.layers.4.linear1": 2048,
+    "model.root_model.seqTransEncoder.layers.4.linear2": 1024,
+    "model.root_model.seqTransEncoder.layers.5.qkv": 3072,
+    "model.root_model.seqTransEncoder.layers.5.linear1": 2048,
+    "model.root_model.seqTransEncoder.layers.5.linear2": 1024,
+    "model.root_model.seqTransEncoder.layers.6.qkv": 3072,
+    "model.root_model.seqTransEncoder.layers.6.linear1": 2048,
+    "model.root_model.seqTransEncoder.layers.6.linear2": 1024,
+    "model.root_model.seqTransEncoder.layers.7.qkv": 3072,
+    "model.root_model.seqTransEncoder.layers.7.linear1": 2048,
+    "model.root_model.seqTransEncoder.layers.7.linear2": 1024,
+    "model.body_model.seqTransEncoder.layers.0.qkv": 3072,
+    "model.body_model.seqTransEncoder.layers.0.linear1": 2048,
+    "model.body_model.seqTransEncoder.layers.0.linear2": 1024,
+    "model.body_model.seqTransEncoder.layers.1.qkv": 3072,
+    "model.body_model.seqTransEncoder.layers.1.linear1": 2048,
+    "model.body_model.seqTransEncoder.layers.1.linear2": 1024,
+    "model.body_model.seqTransEncoder.layers.2.qkv": 3072,
+    "model.body_model.seqTransEncoder.layers.2.linear1": 2048,
+    "model.body_model.seqTransEncoder.layers.2.linear2": 1024,
+    "model.body_model.seqTransEncoder.layers.3.qkv": 3072,
+    "model.body_model.seqTransEncoder.layers.3.linear1": 2048,
+    "model.body_model.seqTransEncoder.layers.3.linear2": 1024,
+    "model.body_model.seqTransEncoder.layers.4.qkv": 3072,
+    "model.body_model.seqTransEncoder.layers.4.linear1": 2048,
+    "model.body_model.seqTransEncoder.layers.4.linear2": 1024,
+    "model.body_model.seqTransEncoder.layers.5.qkv": 3072,
+    "model.body_model.seqTransEncoder.layers.5.linear1": 2048,
+    "model.body_model.seqTransEncoder.layers.5.linear2": 1024,
+    "model.body_model.seqTransEncoder.layers.6.qkv": 3072,
+    "model.body_model.seqTransEncoder.layers.6.linear1": 2048,
+    "model.body_model.seqTransEncoder.layers.6.linear2": 1024,
+    "model.body_model.seqTransEncoder.layers.7.qkv": 3072,
+    "model.body_model.seqTransEncoder.layers.7.linear1": 2048,
+    "model.body_model.seqTransEncoder.layers.7.linear2": 1024
+  },
+  "final_output_mean_abs_delta": {
+    "v9": 0.02974913828074932,
+    "wo": 0.028588294982910156,
+    "ao": 0.011657274328172207
+  },
+  "per_site_split": {
+    "model.root_model.seqTransEncoder.layers.0.qkv": {
+      "channels": 3072,
+      "v9": 0.0059080831706523895,
+      "wo": 0.004397053271532059,
+      "ao": 0.003817938966676593
+    },
+    "model.root_model.seqTransEncoder.layers.0.linear1": {
+      "channels": 2048,
+      "v9": 0.010043730959296227,
+      "wo": 0.007656445261090994,
+      "ao": 0.006227999925613403
+    },
+    "model.root_model.seqTransEncoder.layers.0.linear2": {
+      "channels": 1024,
+      "v9": 0.00924646109342575,
+      "wo": 0.007325860671699047,
+      "ao": 0.005546197295188904
+    },
+    "model.root_model.seqTransEncoder.layers.1.qkv": {
+      "channels": 3072,
+      "v9": 0.010149826295673847,
+      "wo": 0.007578268647193909,
+      "ao": 0.006658239755779505
+    },
+    "model.root_model.seqTransEncoder.layers.1.linear1": {
+      "channels": 2048,
+      "v9": 0.014043072238564491,
+      "wo": 0.01118628028780222,
+      "ao": 0.008326351642608643
+    },
+    "model.root_model.seqTransEncoder.layers.1.linear2": {
+      "channels": 1024,
+      "v9": 0.010205539874732494,
+      "wo": 0.008067597635090351,
+      "ao": 0.006191654596477747
+    },
+    "model.root_model.seqTransEncoder.layers.2.qkv": {
+      "channels": 3072,
+      "v9": 0.013606172986328602,
+      "wo": 0.010503359138965607,
+      "ao": 0.008623551577329636
+    },
+    "model.root_model.seqTransEncoder.layers.2.linear1": {
+      "channels": 2048,
+      "v9": 0.01639530062675476,
+      "wo": 0.013127782382071018,
+      "ao": 0.009843101724982262
+    },
+    "model.root_model.seqTransEncoder.layers.2.linear2": {
+      "channels": 1024,
+      "v9": 0.010807830840349197,
+      "wo": 0.008446924388408661,
+      "ao": 0.006810514256358147
+    },
+    "model.root_model.seqTransEncoder.layers.3.qkv": {
+      "channels": 3072,
+      "v9": 0.01657918654382229,
+      "wo": 0.013087418861687183,
+      "ao": 0.010332190431654453
+    },
+    "model.root_model.seqTransEncoder.layers.3.linear1": {
+      "channels": 2048,
+      "v9": 0.01837594248354435,
+      "wo": 0.014675000682473183,
+      "ao": 0.011178115382790565
+    },
+    "model.root_model.seqTransEncoder.layers.3.linear2": {
+      "channels": 1024,
+      "v9": 0.01108008623123169,
+      "wo": 0.00866944994777441,
+      "ao": 0.006995357573032379
+    },
+    "model.root_model.seqTransEncoder.layers.4.qkv": {
+      "channels": 3072,
+      "v9": 0.02046562172472477,
+      "wo": 0.01610530912876129,
+      "ao": 0.012759224511682987
+    },
+    "model.root_model.seqTransEncoder.layers.4.linear1": {
+      "channels": 2048,
+      "v9": 0.01942579634487629,
+      "wo": 0.015707921236753464,
+      "ao": 0.011753208935260773
+    },
+    "model.root_model.seqTransEncoder.layers.4.linear2": {
+      "channels": 1024,
+      "v9": 0.010732565075159073,
+      "wo": 0.008605430833995342,
+      "ao": 0.0065794652327895164
+    },
+    "model.root_model.seqTransEncoder.layers.5.qkv": {
+      "channels": 3072,
+      "v9": 0.021868383511900902,
+      "wo": 0.017667120322585106,
+      "ao": 0.013312804512679577
+    },
+    "model.root_model.seqTransEncoder.layers.5.linear1": {
+      "channels": 2048,
+      "v9": 0.015605402179062366,
+      "wo": 0.012911678291857243,
+      "ao": 0.009127072989940643
+    },
+    "model.root_model.seqTransEncoder.layers.5.linear2": {
+      "channels": 1024,
+      "v9": 0.008662182837724686,
+      "wo": 0.007198179140686989,
+      "ao": 0.0050544762052595615
+    },
+    "model.root_model.seqTransEncoder.layers.6.qkv": {
+      "channels": 3072,
+      "v9": 0.016539214178919792,
+      "wo": 0.013791459612548351,
+      "ao": 0.00942965317517519
+    },
+    "model.root_model.seqTransEncoder.layers.6.linear1": {
+      "channels": 2048,
+      "v9": 0.009301339276134968,
+      "wo": 0.008309218101203442,
+      "ao": 0.0043739378452301025
+    },
+    "model.root_model.seqTransEncoder.layers.6.linear2": {
+      "channels": 1024,
+      "v9": 0.009412148967385292,
+      "wo": 0.00877198576927185,
+      "ao": 0.003878508461639285
+    },
+    "model.root_model.seqTransEncoder.layers.7.qkv": {
+      "channels": 3072,
+      "v9": 0.2022678256034851,
+      "wo": 0.18136261403560638,
+      "ao": 0.09688788652420044
+    },
+    "model.root_model.seqTransEncoder.layers.7.linear1": {
+      "channels": 2048,
+      "v9": 0.004481918178498745,
+      "wo": 0.003977056592702866,
+      "ao": 0.0018949490040540695
+    },
+    "model.root_model.seqTransEncoder.layers.7.linear2": {
+      "channels": 1024,
+      "v9": 0.0023360452614724636,
+      "wo": 0.002106782514601946,
+      "ao": 0.0009330852190032601
+    },
+    "model.body_model.seqTransEncoder.layers.0.qkv": {
+      "channels": 3072,
+      "v9": 0.006089282687753439,
+      "wo": 0.00487598218023777,
+      "ao": 0.003548369975760579
+    },
+    "model.body_model.seqTransEncoder.layers.0.linear1": {
+      "channels": 2048,
+      "v9": 0.011435629799962044,
+      "wo": 0.008753281086683273,
+      "ao": 0.007121363654732704
+    },
+    "model.body_model.seqTransEncoder.layers.0.linear2": {
+      "channels": 1024,
+      "v9": 0.01579003967344761,
+      "wo": 0.014518148265779018,
+      "ao": 0.005804659333080053
+    },
+    "model.body_model.seqTransEncoder.layers.1.qkv": {
+      "channels": 3072,
+      "v9": 0.0346083827316761,
+      "wo": 0.033848974853754044,
+      "ao": 0.009022638201713562
+    },
+    "model.body_model.seqTransEncoder.layers.1.linear1": {
+      "channels": 2048,
+      "v9": 0.042389657348394394,
+      "wo": 0.042183078825473785,
+      "ao": 0.010860396549105644
+    },
+    "model.body_model.seqTransEncoder.layers.1.linear2": {
+      "channels": 1024,
+      "v9": 0.02689429745078087,
+      "wo": 0.02639140374958515,
+      "ao": 0.007703525945544243
+    },
+    "model.body_model.seqTransEncoder.layers.2.qkv": {
+      "channels": 3072,
+      "v9": 0.04007762670516968,
+      "wo": 0.039203014224767685,
+      "ao": 0.013285525143146515
+    },
+    "model.body_model.seqTransEncoder.layers.2.linear1": {
+      "channels": 2048,
+      "v9": 0.04337460547685623,
+      "wo": 0.043195515871047974,
+      "ao": 0.013463199138641357
+    },
+    "model.body_model.seqTransEncoder.layers.2.linear2": {
+      "channels": 1024,
+      "v9": 0.027928458526730537,
+      "wo": 0.02727688103914261,
+      "ao": 0.00969378836452961
+    },
+    "model.body_model.seqTransEncoder.layers.3.qkv": {
+      "channels": 3072,
+      "v9": 0.05059641972184181,
+      "wo": 0.050166670233011246,
+      "ao": 0.016291501000523567
+    },
+    "model.body_model.seqTransEncoder.layers.3.linear1": {
+      "channels": 2048,
+      "v9": 0.040522538125514984,
+      "wo": 0.040376897901296616,
+      "ao": 0.013124443590641022
+    },
+    "model.body_model.seqTransEncoder.layers.3.linear2": {
+      "channels": 1024,
+      "v9": 0.024144843220710754,
+      "wo": 0.02376757748425007,
+      "ao": 0.008600611239671707
+    },
+    "model.body_model.seqTransEncoder.layers.4.qkv": {
+      "channels": 3072,
+      "v9": 0.054024118930101395,
+      "wo": 0.053542133420705795,
+      "ao": 0.018375689163804054
+    },
+    "model.body_model.seqTransEncoder.layers.4.linear1": {
+      "channels": 2048,
+      "v9": 0.04299147054553032,
+      "wo": 0.04280345141887665,
+      "ao": 0.014546910300850868
+    },
+    "model.body_model.seqTransEncoder.layers.4.linear2": {
+      "channels": 1024,
+      "v9": 0.02635800838470459,
+      "wo": 0.02584613859653473,
+      "ao": 0.009832186624407768
+    },
+    "model.body_model.seqTransEncoder.layers.5.qkv": {
+      "channels": 3072,
+      "v9": 0.05635707080364227,
+      "wo": 0.05517465993762016,
+      "ao": 0.020656190812587738
+    },
+    "model.body_model.seqTransEncoder.layers.5.linear1": {
+      "channels": 2048,
+      "v9": 0.03882011026144028,
+      "wo": 0.03827545419335365,
+      "ao": 0.013991299085319042
+    },
+    "model.body_model.seqTransEncoder.layers.5.linear2": {
+      "channels": 1024,
+      "v9": 0.026824522763490677,
+      "wo": 0.02597137913107872,
+      "ao": 0.010477196425199509
+    },
+    "model.body_model.seqTransEncoder.layers.6.qkv": {
+      "channels": 3072,
+      "v9": 0.05797310546040535,
+      "wo": 0.056398749351501465,
+      "ao": 0.02198679931461811
+    },
+    "model.body_model.seqTransEncoder.layers.6.linear1": {
+      "channels": 2048,
+      "v9": 0.02792121097445488,
+      "wo": 0.027380064129829407,
+      "ao": 0.010086508467793465
+    },
+    "model.body_model.seqTransEncoder.layers.6.linear2": {
+      "channels": 1024,
+      "v9": 0.020519765093922615,
+      "wo": 0.01942622661590576,
+      "ao": 0.008316490799188614
+    },
+    "model.body_model.seqTransEncoder.layers.7.qkv": {
+      "channels": 3072,
+      "v9": 0.047581493854522705,
+      "wo": 0.045887380838394165,
+      "ao": 0.01846909709274769
+    },
+    "model.body_model.seqTransEncoder.layers.7.linear1": {
+      "channels": 2048,
+      "v9": 0.017741810530424118,
+      "wo": 0.017468854784965515,
+      "ao": 0.006270137615501881
+    },
+    "model.body_model.seqTransEncoder.layers.7.linear2": {
+      "channels": 1024,
+      "v9": 0.009764391928911209,
+      "wo": 0.0095449797809124,
+      "ao": 0.003148067742586136
+    }
+  },
+  "wo_over_v9_ratio_mean": 0.8886702656745911,
+  "ao_over_v9_ratio_mean": 0.47015729546546936
+}

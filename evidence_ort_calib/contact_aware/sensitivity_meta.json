@@ -1,0 +1,32 @@
+{
+  "n_backprops": 24,
+  "steps": [
+    7,
+    8,
+    9
+  ],
+  "seeds": [
+    7,
+    99,
+    555,
+    777,
+    1234,
+    2025,
+    31337,
+    424242
+  ],
+  "loss": "S = sum_{frames,feet} 1/(|m_v|/norm+0.05) + 1/(|m_h|/norm+0.05)",
+  "thresholds": {
+    "vel": 0.1,
+    "height": 0.15
+  },
+  "margins": [
+    {
+      "seed": 7,
+      "step": 7,
+      "S": 457.5079345703125,
+      "min_abs_margin_v": 21.556224822998047,
+      "min_abs_margin_h": 0.005260109901428223,
+      "near_boundary_v_lt_0.1": 0,
+      "near_boundary_h_lt_0.1": 21,
+      "contacts_ref": 

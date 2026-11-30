@@ -1,0 +1,199 @@
+{
+  "base": "denoiser_int8static_u8a8_v9_a08.onnx",
+  "correction": "bias[c] += E[x] @ (DQ(Wq) - W)[c, :] from 80 spy feeds (DC of weight error)",
+  "sites": 48,
+  "per_site": {
+    "model.root_model.seqTransEncoder.layers.0.qkv": {
+      "bias_repr_absmax": 0.014337465167045593,
+      "bias_int32_round_err": 1.4607096090912819e-05
+    },
+    "model.root_model.seqTransEncoder.layers.0.linear1": {
+      "bias_repr_absmax": 0.034812815487384796,
+      "bias_int32_round_err": 4.266221367288381e-05
+    },
+    "model.root_model.seqTransEncoder.layers.0.linear2": {
+      "bias_repr_absmax": 0.028487639501690865,
+      "bias_int32_round_err": 9.065412450581789e-05
+    },
+    "model.root_model.seqTransEncoder.layers.1.qkv": {
+      "bias_repr_absmax": 0.024995679035782814,
+      "bias_int32_round_err": 4.923918459098786e-05
+    },
+    "model.root_model.seqTransEncoder.layers.1.linear1": {
+      "bias_repr_absmax": 0.029363762587308884,
+      "bias_int32_round_err": 5.4559510317631066e-05
+    },
+    "model.root_model.seqTransEncoder.layers.1.linear2": {
+      "bias_repr_absmax": 0.02070803940296173,
+      "bias_int32_round_err": 4.607177106663585e-05
+    },
+    "model.root_model.seqTransEncoder.layers.2.qkv": {
+      "bias_repr_absmax": 0.023362096399068832,
+      "bias_int32_round_err": 4.7028537665028125e-05
+    },
+    "model.root_model.seqTransEncoder.layers.2.linear1": {
+      "bias_repr_absmax": 0.03822842240333557,
+      "bias_int32_round_err": 6.0862075770273805e-05
+    },
+    "model.root_model.seqTransEncoder.layers.2.linear2": {
+      "bias_repr_absmax": 0.035039499402046204,
+      "bias_int32_round_err": 2.0043305994477123e-05
+    },
+    "model.root_model.seqTransEncoder.layers.3.qkv": {
+      "bias_repr_absmax": 0.02692493051290512,
+      "bias_int32_round_err": 5.421838432084769e-05
+    },
+    "model.root_model.seqTransEncoder.layers.3.linear1": {
+      "bias_repr_absmax": 0.039784010499715805,
+      "bias_int32_round_err": 4.9668902647681534e-05
+    },
+    "model.root_model.seqTransEncoder.layers.3.linear2": {
+      "bias_repr_absmax": 0.021051809191703796,
+      "bias_int32_round_err": 3.669853322207928e-05
+    },
+    "model.root_model.seqTransEncoder.layers.4.qkv": {
+      "bias_repr_absmax": 0.02632744610309601,
+      "bias_int32_round_err": 5.896706716157496e-05
+    },
+    "model.root_model.seqTransEncoder.layers.4.linear1": {
+      "bias_repr_absmax": 0.03796853497624397,
+      "bias_int32_round_err": 4.2084415326826274e-05
+    },
+    "model.root_model.seqTransEncoder.layers.4.linear2": {
+      "bias_repr_absmax": 0.013351916335523129,
+      "bias_int32_round_err": 1.2230189895490184e-05
+    },
+    "model.root_model.seqTransEncoder.layers.5.qkv": {
+      "bias_repr_absmax": 0.03283363953232765,
+      "bias_int32_round_err": 8.682050975039601e-05
+    },
+    "model.root_model.seqTransEncoder.layers.5.linear1": {
+      "bias_repr_absmax": 0.04026069864630699,
+      "bias_int32_round_err": 6.633058364968747e-05
+    },
+    "model.root_model.seqTransEncoder.layers.5.linear2": {
+      "bias_repr_absmax": 0.02136968821287155,
+      "bias_int32_round_err": 1.3345706975087523e-05
+    },
+    "model.root_model.seqTransEncoder.layers.6.qkv": {
+      "bias_repr_absmax": 0.0513325035572052,
+      "bias_int32_round_err": 0.0001118532964028418
+    },
+    "model.root_model.seqTransEncoder.layers.6.linear1": {
+      "bias_repr_absmax": 0.0943337008357048,
+      "bias_int32_round_err": 6.081091123633087e-05
+    },
+    "model.root_model.seqTransEncoder.layers.6.linear2": {
+      "bias_repr_absmax": 0.04047249257564545,
+      "bias_int32_round_err": 1.9929408153984696e-05
+    },
+    "model.root_model.seqTransEncoder.layers.7.qkv": {
+      "bias_repr_absmax": 1.4784294366836548,
+      "bias_int32_round_err": 0.0015970165841281414
+    },
+    "model.root_model.seqTransEncoder.layers.7.linear1": {
+      "bias_repr_absmax": 0.07767938822507858,
+      "bias_int32_round_err": 0.00014250935055315495
+    },
+    "model.root_model.seqTransEncoder.layers.7.linear2": {
+      "bias_repr_absmax": 0.008360309526324272,
+      "bias_int32_round_err": 6.832618964836001e-06
+    },
+    "model.body_model.seqTransEncoder.layers.0.qkv": {
+      "bias_repr_absmax": 0.030228151008486748,
+      "bias_int32_round_err": 1.6446516383439302e-05
+    },
+    "model.body_model.seqTransEncoder.layers.0.linear1": {
+      "bias_repr_absmax": 0.031915705651044846,
+      "bias_int32_round_err": 6.010520155541599e-05
+    },
+    "model.body_model.seqTransEncoder.layers.0.linear2": {
+      "bias_repr_absmax": 3.770427703857422,
+      "bias_int32_round_err": 0.0006311037577688694
+    },
+    "model.body_model.seqTransEncoder.layers.1.qkv": {
+      "bias_repr_absmax": 0.022095592692494392,
+      "bias_int32_round_err": 6.150174885988235e-05
+    },
+    "model.body_model.seqTransEncoder.layers.1.linear1": {
+      "bias_repr_absmax": 0.03717925772070885,
+      "bias_int32_round_err": 0.00010365783236920834
+    },
+    "model.body_model.seqTransEncoder.layers.1.linear2": {
+      "bias_repr_absmax": 1.058493733406067,
+      "bias_int32_round_err": 0.00021463818848133087
+    },
+    "model.body_model.seqTransEncoder.layers.2.qkv": {
+      "bias_repr_absmax": 0.032645393162965775,
+      "bias_int32_round_err": 7.063748489599675e-05
+    },
+    "model.body_model.seqTransEncoder.layers.2.linear1": {
+      "bias_repr_absmax": 0.048378318548202515,
+      "bias_int32_round_err": 0.0001843262871261686
+    },
+    "model.body_model.seqTransEncoder.layers.2.linear2": {
+      "bias_repr_absmax": 1.2312723398208618,
+      "bias_int32_round_err": 0.00037088990211486816
+    },
+    "model.body_model.seqTransEncoder.layers.3.qkv": {
+      "bias_repr_absmax": 0.01994982734322548,
+      "bias_int32_round_err": 7.556413765996695e-05
+    },
+    "model.body_model.seqTransEncoder.layers.3.linear1": {
+      "bias_repr_absmax": 0.023475846275687218,
+      "bias_int32_round_err": 8.843674731906503e-05
+    },
+    "model.body_model.seqTransEncoder.layers.3.linear2": {
+      "bias_repr_absmax": 0.03790175914764404,
+      "bias_int32_round_err": 4.3260137317702174e-05
+    },
+    "model.body_model.seqTransEncoder.layers.4.qkv": {
+      "bias_repr_absmax": 0.028058206662535667,
+      "bias_int32_round_err": 6.599118933081627e-05
+    },
+    "model.body_model.seqTransEncoder.layers.4.linear1": {
+      "bias_repr_absmax": 0.023185156285762787,
+      "bias_int32_round_err": 9.43764898693189e-05
+    },
+    "model.body_model.seqTransEncoder.layers.4.linear2": {
+      "bias_repr_absmax": 0.021610230207443237,
+      "bias_int32_round_err": 2.654515265021473e-05
+    },
+    "model.body_model.seqTransEncoder.layers.5.qkv": {
+      "bias_repr_absmax": 0.022420376539230347,
+      "bias_int32_round_err": 8.862977847456932e-05
+    },
+    "model.body_model.seqTransEncoder.layers.5.linear1": {
+      "bias_repr_absmax": 0.035796914249658585,
+      "bias_int32_round_err": 8.702720515429974e-05
+    },
+    "model.body_model.seqTransEncoder.layers.5.linear2": {
+      "bias_repr_absmax": 0.04311264306306839,
+      "bias_int32_round_err": 8.365101530216634e-05
+    },
+    "model.body_model.seqTransEncoder.layers.6.qkv": {
+      "bias_repr_absmax": 0.024500630795955658,
+      "bias_int32_round_err": 6.172443681862205e-05
+    },
+    "model.body_model.seqTransEncoder.layers.6.linear1": {
+      "bias_repr_absmax": 0.019140854477882385,
+      "bias_int32_round_err": 5.183854955248535e-05
+    },
+    "model.body_model.seqTransEncoder.layers.6.linear2": {
+      "bias_repr_absmax": 0.11570794880390167,
+      "bias_int32_round_err": 0.00014475552598014474
+    },
+    "model.body_model.seqTransEncoder.layers.7.qkv": {
+      "bias_repr_absmax": 0.030422095209360123,
+      "bias_int32_round_err": 6.153066351544112e-05
+    },
+    "model.body_model.seqTransEncoder.layers.7.linear1": {
+      "bias_repr_absmax": 0.01419320609420538,
+      "bias_int32_round_err": 2.563255839049816e-05
+    },
+    "model.body_model.seqTransEncoder.layers.7.linear2": {
+      "bias_repr_absmax": 0.026140447705984116,
+      "bias_int32_round_err": 1.8319646187592298e-05
+    }
+  }
+}
