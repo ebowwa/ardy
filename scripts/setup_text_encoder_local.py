@@ -39,11 +39,11 @@ import glob
 import json
 import math
 import os
+import re
 import sys
 
 MNTP_REPO = "McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp"
 SUPERVISED_REPO = "McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp-supervised"
-ADAPTER_PREFIX = "base_model."  # adapter keys are base_model.<model key>.*
 
 
 def parse_args():
@@ -87,8 +87,12 @@ def parse_args():
 
 
 def load_adapter(adapters_dir, repo):
-    """Return (delta_fn_kwargs, stats_template): adapter tensors + scaling."""
-    import torch
+    """Return ({module_path: (A, B)}, scaling) for an adapter repo.
+
+    Adapter tensors are named ``base_model.model.<module_path>.lora_A.weight``
+    (saved against the LlamaEncoderModel PeftModel); <module_path> is exactly
+    the base model's ``model.<module_path>.weight`` minus its prefixes/suffix.
+    """
     from safetensors.torch import load_file
 
     repo_dir = os.path.join(adapters_dir, repo)
@@ -98,9 +102,16 @@ def load_adapter(adapters_dir, repo):
     if config.get("rank_pattern") or config.get("alpha_pattern"):
         sys.exit(f"error: {repo} uses rank/alpha patterns; extend this script")
     scaling = alpha / r
-    weights = load_file(os.path.join(repo_dir, "adapter_model.safetensors"))
-    print(f"adapter {repo}: r={r} alpha={alpha} scaling={scaling} tensors={len(weights)}")
-    return weights, scaling
+    raw = load_file(os.path.join(repo_dir, "adapter_model.safetensors"))
+    modules = {}
+    for name, tensor in raw.items():
+        stem, kind = name.rsplit(".lora_", 1)  # kind: "A.weight" / "B.weight"
+        module_path = stem.removeprefix("base_model.model.")
+        side = "A" if kind.startswith("A") else "B"
+        a, b = modules.get(module_path, (None, None))
+        modules[module_path] = (tensor if side == "A" else a, tensor if side == "B" else b)
+    print(f"adapter {repo}: r={r} alpha={alpha} scaling={scaling} modules={len(modules)}")
+    return modules, scaling
 
 
 def open_base(base_arg):
@@ -110,7 +121,7 @@ def open_base(base_arg):
     if os.path.isfile(base_arg):
         handle = safe_open(base_arg, framework="pt", device="cpu")
         keys = list(handle.keys())
-        return keys, handle.get_tensor, handle.close
+        return keys, handle.get_tensor, lambda: None  # safetensors closes on GC
 
     index_path = os.path.join(base_arg, "model.safetensors.index.json")
     weight_map = json.load(open(index_path))["weight_map"]
@@ -123,10 +134,19 @@ def open_base(base_arg):
         return handles[shard].get_tensor(key)
 
     def close():
-        for h in handles.values():
-            h.close()
+        handles.clear()  # safe_open has no close(); release for GC
 
     return list(weight_map.keys()), get_tensor, close
+
+
+BASE_WEIGHT_RE = re.compile(r"^model\..*\.weight$")
+
+
+def module_path_of(key):
+    """model.layers.0.self_attn.q_proj.weight -> layers.0.self_attn.q_proj"""
+    if not BASE_WEIGHT_RE.match(key):
+        return None
+    return key.removeprefix("model.").removesuffix(".weight")
 
 
 def merge_base(base_arg, adapters, out_dir, dtype):
@@ -140,15 +160,15 @@ def merge_base(base_arg, adapters, out_dir, dtype):
     keys, get_tensor, close_base = open_base(base_arg)
     try:
         n_total = len(keys)
-        # Shard the output in ~4GB chunks so peak RAM stays bounded on 16GB machines.
+        # Shard the output in ~8GB chunks so peak RAM stays bounded on 16GB machines.
         shard_cap = 8_000_000_000  # param-bytes budget per output shard
-        shard_index, shard_keys, cur, cur_bytes = [], [], [], 0
-        dtype_bytes = {"BF16": 2, "F16": 2, "F32": 4, "I32": 4, "I64": 8, "F64": 8, "I8": 1, "U8": 1}
+        shard_index, cur, cur_bytes = [], [], 0
         total_size = 0
         for key in keys:
-            meta = base.get_slice(key)  # cheap shape/dtype without materializing
-            nbytes = int(math.prod(meta.get_shape())) * dtype_bytes.get(meta.get_dtype(), 4)
+            t = get_tensor(key)
+            nbytes = t.numel() * t.element_size()
             total_size += nbytes
+            del t
             if cur and cur_bytes + nbytes > shard_cap:
                 shard_index.append(cur)
                 cur, cur_bytes = [], 0
@@ -165,23 +185,29 @@ def merge_base(base_arg, adapters, out_dir, dtype):
             tensors = {}
             for key in shard_key_list:
                 tensor = get_tensor(key)
+                module_path = module_path_of(key)
                 delta = None
-                for weights, scaling in adapters:
-                    akey = ADAPTER_PREFIX + key + ".lora_A.weight"
-                    bkey = ADAPTER_PREFIX + key + ".lora_B.weight"
-                    if akey in weights and bkey in weights:
-                        a = weights[akey].float()
-                        b = weights[bkey].float()
-                        d = (b @ a) * scaling
-                        delta = d if delta is None else delta + d
+                if module_path is not None:
+                    for modules, scaling in adapters:
+                        pair = modules.get(module_path)
+                        if pair is not None and pair[0] is not None and pair[1] is not None:
+                            a = pair[0].float()
+                            b = pair[1].float()
+                            if a.shape[1] != tensor.shape[1] or b.shape[0] != tensor.shape[0]:
+                                sys.exit(
+                                    f"error: adapter shape mismatch for {module_path}: "
+                                    f"A{tuple(a.shape)} B{tuple(b.shape)} vs W{tuple(tensor.shape)}"
+                                )
+                            d = (b @ a) * scaling
+                            delta = d if delta is None else delta + d
                 if delta is not None:
                     merged = (tensor.float() + delta).to(dtype)
                     diff = (merged.float() - tensor.float()).abs().max().item()
-                    stats[key.rsplit(".", 2)[0]] = max(stats[key.rsplit(".", 2)[0]], diff)
-                    touched[key.rsplit(".", 2)[0]] += 1
+                    stats[module_path] = max(stats[module_path], diff)
+                    touched[module_path] += 1
                     tensors[key] = merged
                 else:
-                    if delta is None and tensor.dtype != dtype:
+                    if tensor.dtype != dtype:
                         tensor = tensor.to(dtype)
                     tensors[key] = tensor
             save_file(tensors, os.path.join(out_dir, shard_name), metadata={"format": "pt"})
