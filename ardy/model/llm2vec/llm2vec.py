@@ -167,7 +167,17 @@ class LLM2Vec(nn.Module):
         return cls(model=model, tokenizer=tokenizer, **config)
 
     def prepare_for_tokenization(self, text):
-        if self.model.config._name_or_path == "meta-llama/Meta-Llama-3-8B-Instruct":
+        # Local merged builds load from a local directory, so match the family
+        # name as well as the exact hub id. The NousResearch mirror is the
+        # byte-identical ungated copy of the gated meta-llama release.
+        name = str(getattr(self.model.config, "_name_or_path", ""))
+        if name == "meta-llama/Meta-Llama-3-8B-Instruct" or name.endswith(
+            (
+                "/Meta-Llama-3-8B-Instruct",
+                "LLM2Vec-Meta-Llama-3-8B-Instruct-mntp",
+                "LLM2Vec-Meta-Llama-3-8B-Instruct-mntp-supervised",
+            )
+        ):
             text = "<|start_header_id|>user<|end_header_id|>\n\n" + text.strip() + "<|eot_id|>"
             return text
         if self.model.config._name_or_path in [

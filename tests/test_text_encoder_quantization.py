@@ -133,3 +133,76 @@ def test_explicit_device_is_not_overridden_by_environment():
         )
 
     assert loader.call_args.kwargs["device_map"] == {"": "cuda:1"}
+
+
+def test_resolve_quantization_accepts_int8wo_and_none_forms():
+    assert load_model._resolve_text_encoder_quantization("int8wo") == "int8wo"
+    assert load_model._resolve_text_encoder_quantization("NONE") is None
+    assert load_model._resolve_text_encoder_quantization("native") is None
+    with pytest.raises(ValueError, match="'int8', 'int8wo' or 'none'"):
+        load_model._resolve_text_encoder_quantization("int4")
+
+
+def test_int8_rejects_cpu_with_int8wo_hint():
+    with pytest.raises(ValueError, match="use 'int8wo'"):
+        load_model._validate_int8_device("cpu", "int8")
+
+
+def test_int8wo_rejects_unsupported_device_type():
+    with pytest.raises(ValueError, match="supports mps, cpu and cuda"):
+        load_model._validate_int8_device("xpu", "int8wo")
+
+
+def test_int8wo_mps_requires_mps_available():
+    with (
+        patch.object(load_model.torch.backends.mps, "is_available", return_value=False),
+        pytest.raises(RuntimeError, match="MPS is not available"),
+    ):
+        load_model._validate_int8_device("mps", "int8wo")
+
+
+def test_int8wo_load_passes_device_for_wrapper_placement():
+    encoder = Mock()
+
+    with (
+        patch.object(load_model, "instantiate_from_dict", return_value=encoder) as instantiate,
+        patch.object(load_model.torch.backends.mps, "is_available", return_value=True),
+    ):
+        result = load_model.load_text_encoder(mode="local", device="mps", quantization="int8wo")
+
+    assert result is encoder
+    conf = instantiate.call_args.args[0]
+    assert conf["quantization"] == "int8wo"
+    assert conf["device"] == "mps"
+    # torchao placement happens inside the wrapper right after loading.
+    encoder.to.assert_not_called()
+
+
+def test_llm2vec_int8wo_passes_torchao_config_and_moves_after_load():
+    loaded = Mock()
+    loaded.to.return_value = loaded
+    loaded.parameters.return_value = []
+
+    with (
+        patch.dict(sys.modules, {"torchao": Mock()}),
+        patch("transformers.TorchAoConfig") as config_cls,
+        patch(
+            "ardy.model.llm2vec.llm2vec_wrapper.LLM2Vec.from_pretrained",
+            return_value=loaded,
+        ) as from_pretrained,
+    ):
+        encoder = LLM2VecEncoder(
+            base_model_name_or_path="base",
+            peft_model_name_or_path=None,
+            dtype="bfloat16",
+            llm_dim=4096,
+            device="mps",
+            quantization="int8wo",
+        )
+
+    config_cls.assert_called_once_with("int8_weight_only")
+    kwargs = from_pretrained.call_args.kwargs
+    assert kwargs["quantization_config"] is config_cls.return_value
+    loaded.to.assert_called_once_with("mps")
+    assert encoder._device == "mps"
+    assert encoder.to(device="mps") is encoder

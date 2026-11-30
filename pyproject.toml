@@ -64,6 +64,7 @@ trt = [
 quantization = [
   "bitsandbytes>=0.45",
   "accelerate>=1.0",
+  "torchao>=0.10",
 ]
 all = [
   "ardy[demo,trt]",

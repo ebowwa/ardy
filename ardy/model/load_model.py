@@ -122,20 +122,33 @@ def _resolve_text_encoder_quantization(quantization: Optional[str]) -> Optional[
     quantization = str(quantization).strip().lower()
     if quantization in ("", "none", "native"):
         return None
-    if quantization != "int8":
-        raise ValueError("Unsupported text-encoder quantization. Choose 'int8' or 'none'.")
+    if quantization not in ("int8", "int8wo"):
+        raise ValueError("Unsupported text-encoder quantization. Choose 'int8', 'int8wo' or 'none'.")
     return quantization
 
 
-def _validate_int8_device(device: str) -> None:
+def _validate_int8_device(device: str, quantization: str) -> None:
     parsed_device = torch.device(device)
-    if parsed_device.type != "cuda":
-        raise ValueError("INT8 text-encoder loading requires a CUDA device; CPU and MPS are not supported.")
-    if not torch.cuda.is_available():
-        raise RuntimeError("INT8 text-encoder loading requires CUDA, but CUDA is not available.")
-    if parsed_device.index is not None and parsed_device.index >= torch.cuda.device_count():
+    if quantization == "int8":
+        if parsed_device.type != "cuda":
+            raise ValueError("bitsandbytes INT8 text-encoder loading requires a CUDA device; use 'int8wo' for MPS/CPU.")
+        if not torch.cuda.is_available():
+            raise RuntimeError("INT8 text-encoder loading requires CUDA, but CUDA is not available.")
+        if parsed_device.index is not None and parsed_device.index >= torch.cuda.device_count():
+            raise ValueError(
+                f"CUDA device index {parsed_device.index} is unavailable; found {torch.cuda.device_count()} CUDA device(s)."
+            )
+        return
+    # int8wo (torchao weight-only) supports mps, cpu and cuda.
+    if parsed_device.type == "mps" and not (
+        hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
+    ):
+        raise RuntimeError("int8wo text-encoder loading targets MPS, but MPS is not available.")
+    if parsed_device.type == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("int8wo text-encoder loading targets CUDA, but CUDA is not available.")
+    if parsed_device.type not in ("mps", "cpu", "cuda"):
         raise ValueError(
-            f"CUDA device index {parsed_device.index} is unavailable; found {torch.cuda.device_count()} CUDA device(s)."
+            f"int8wo text-encoder loading supports mps, cpu and cuda devices; got {device!r}."
         )
 
 
@@ -160,7 +173,8 @@ def load_text_encoder(
         fp32: Use float32 instead of the default bfloat16.
         device: Target device. When None, uses cuda if available else cpu.
         quantization: Optional local-encoder weight quantization. ``"int8"``
-            enables experimental bitsandbytes INT8 loading. When None, falls
+            enables bitsandbytes INT8 loading (CUDA only). ``"int8wo"`` enables
+            torchao int8 weight-only loading (MPS/CPU/CUDA). When None, falls
             back to TEXT_ENCODER_QUANTIZATION.
 
     Returns:
@@ -187,7 +201,9 @@ def load_text_encoder(
     if device is None:
         device = "cuda" if torch.cuda.is_available() else "cpu"
     if quantization == "int8":
-        _validate_int8_device(device)
+        _validate_int8_device(device, quantization)
+    elif quantization == "int8wo":
+        _validate_int8_device(device, quantization)
 
     resolved_url = url or get_env_var("TEXT_ENCODER_URL", DEFAULT_TEXT_ENCODER_URL)
     print(

@@ -74,9 +74,10 @@ def parse_args():
     )
     parser.add_argument(
         "--quantization",
-        choices=("none", "int8"),
+        choices=("none", "int8", "int8wo"),
         default=_get_env("TEXT_ENCODER_QUANTIZATION", "none"),
-        help="Experimental local encoder weight quantization. INT8 requires CUDA and bitsandbytes.",
+        help="Local encoder weight quantization: 'int8' is bitsandbytes (CUDA only); "
+        "'int8wo' is torchao weight-only (MPS/CPU/CUDA).",
     )
     return parser.parse_args()
 

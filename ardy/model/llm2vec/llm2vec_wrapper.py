@@ -16,9 +16,9 @@ class LLM2VecEncoder:
     def __init__(
         self,
         base_model_name_or_path: str,
-        peft_model_name_or_path: str,
-        dtype: str,
-        llm_dim: int,
+        peft_model_name_or_path: str | None = None,
+        dtype: str = "bfloat16",
+        llm_dim: int = 4096,
         device: str = "auto",
         quantization: str | None = None,
     ) -> None:
@@ -30,7 +30,8 @@ class LLM2VecEncoder:
 
         if "TEXT_ENCODERS_DIR" in os.environ:
             base_model_name_or_path = os.path.join(os.environ["TEXT_ENCODERS_DIR"], base_model_name_or_path)
-            peft_model_name_or_path = os.path.join(os.environ["TEXT_ENCODERS_DIR"], peft_model_name_or_path)
+            if peft_model_name_or_path is not None:
+                peft_model_name_or_path = os.path.join(os.environ["TEXT_ENCODERS_DIR"], peft_model_name_or_path)
 
         env_device = os.environ.get("TEXT_ENCODER_DEVICE")
         if env_device and device == "auto":
@@ -53,8 +54,22 @@ class LLM2VecEncoder:
                 ) from error
             load_kwargs["quantization_config"] = BitsAndBytesConfig(load_in_8bit=True)
             load_kwargs["device_map"] = {"": device}
+        elif quantization == "int8wo":
+            # torchao int8 weight-only: int8 weight storage with native-precision
+            # activations. Unlike bitsandbytes LLM.int8 this works on MPS and CPU,
+            # and the quantized modules can be moved between devices after loading.
+            try:
+                import torchao  # noqa: F401
+                from transformers import TorchAoConfig
+            except ImportError as error:
+                raise ImportError(
+                    "int8wo text-encoder loading requires the torchao dependency. "
+                    "Install it with `pip install 'ardy[quantization]'`."
+                ) from error
+            load_kwargs["quantization_config"] = TorchAoConfig("int8_weight_only")
+            load_kwargs["low_cpu_mem_usage"] = True
         elif quantization is not None:
-            raise ValueError("Unsupported text-encoder quantization. Choose 'int8' or None.")
+            raise ValueError("Unsupported text-encoder quantization. Choose 'int8', 'int8wo' or None.")
 
         self.model = LLM2Vec.from_pretrained(
             base_model_name_or_path=base_model_name_or_path,
@@ -63,7 +78,8 @@ class LLM2VecEncoder:
         )
 
         self._device = device
-        if device is not None and quantization is None:
+        # int8wo modules move fine after loading; bitsandbytes ones do not.
+        if device is not None and quantization in (None, "int8wo"):
             self.model = self.model.to(device)
 
         self.model.eval()
@@ -71,13 +87,20 @@ class LLM2VecEncoder:
             p.requires_grad = False
 
     def to(self, device: torch.device | str | None = None, dtype: torch.dtype | None = None):
-        if self.quantization is not None:
+        if self.quantization == "int8":
             requested_device = str(device) if device is not None else self._device
             if dtype is not None or requested_device != self._device:
                 raise ValueError(
-                    "A quantized text encoder cannot be moved or cast after loading. "
-                    "Choose its CUDA device when calling load_text_encoder()."
+                    "A bitsandbytes-quantized text encoder cannot be moved or cast "
+                    "after loading. Choose its CUDA device when calling load_text_encoder()."
                 )
+            return self
+        if self.quantization == "int8wo":
+            # torchao keeps weights int8; device moves are supported, dtype casts
+            # are not meaningful (activation precision comes from the inputs).
+            if device is not None:
+                self.model = self.model.to(device)
+                self._device = str(device) if not isinstance(device, str) else device
             return self
         if device is not None and dtype is not None:
             self.model = self.model.to(device=device, dtype=dtype)
