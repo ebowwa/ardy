@@ -130,14 +130,21 @@ def main():
 
     demo_wrapper_fn = DemoWrapper(text_encoder, args.tmp_folder, cache=cache)
 
-    # Prewarm: the first encode pays MPS/CUDA kernel-autotune cost (~10s+ on MPS).
-    # Doing it at startup keeps every client call inside gradio_client's default
-    # HTTP timeout, and drops the default prompt into the cache.
+    # Prewarm: the first encode of a NEW SEQUENCE SHAPE pays kernel-autotune cost
+    # (~10s+ on MPS, multi-second on CPU) even after another shape is warm, so
+    # warm a short / medium / long prompt at startup — that covers most single
+    # motion prompts and keeps every client call inside HTTP timeouts. All three
+    # drop into the cache.
     try:
-        demo_wrapper_fn(DEFAULT_TEXT, "prewarm.npy")
-        print(f"prewarmed encoder with: {DEFAULT_TEXT}")
+        for i, prompt in enumerate((
+            DEFAULT_TEXT,
+            "A person walks.",
+            "A person walks quickly across the room, turns around, and comes back.",
+        )):
+            demo_wrapper_fn(prompt, f"prewarm{i}.npy")
+        print("prewarmed encoder (3 shapes)", flush=True)
     except Exception as error:  # non-fatal: a failed prewarm still serves requests
-        print(f"prewarm failed (non-fatal): {error!r}")
+        print(f"prewarm failed (non-fatal): {error!r}", flush=True)
 
     with gr.Blocks(title="Text encoder", css=css, theme=theme) as demo:
         gr.Markdown("# Text encoder: LLM2Vec")
