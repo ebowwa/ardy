@@ -43,7 +43,7 @@ import sys
 
 MNTP_REPO = "McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp"
 SUPERVISED_REPO = "McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp-supervised"
-ADAPTER_PREFIX = "base_model.model."  # adapter keys -> model keys: strip this
+ADAPTER_PREFIX = "base_model."  # adapter keys are base_model.<model key>.*
 
 
 def parse_args():
@@ -59,8 +59,12 @@ def parse_args():
     parser.add_argument(
         "--base-file",
         default=None,
-        help="Single-file safetensors base build (Llama-3-8B-Instruct). Required "
-        "unless --download-base.",
+        help="Single-file safetensors base build (Llama-3-8B-Instruct).",
+    )
+    parser.add_argument(
+        "--base-dir",
+        default=None,
+        help="Sharded snapshot dir (model-*.safetensors + index.json) to use as base.",
     )
     parser.add_argument(
         "--download-base",
@@ -69,10 +73,16 @@ def parse_args():
     )
     parser.add_argument(
         "--adapters-dir",
-        default=os.path.join(os.environ.get("TEXT_ENCODERS_DIR", ""), os.path.dirname(MNTP_REPO)),
-        help="Directory holding the two adapter repo folders (default $TEXT_ENCODERS_DIR/McGill-NLP).",
+        default=os.environ.get("TEXT_ENCODERS_DIR", ""),
+        help="Directory whose <org>/<repo>/ subfolders hold the two adapters "
+        "(default $TEXT_ENCODERS_DIR).",
     )
     parser.add_argument("--dtype", default="bfloat16", choices=("bfloat16", "float16"))
+    parser.add_argument(
+        "--fetch-missing",
+        action="store_true",
+        help="snapshot_download any missing adapter repo (adapters are ungated; MIT).",
+    )
     return parser.parse_args()
 
 
@@ -93,17 +103,42 @@ def load_adapter(adapters_dir, repo):
     return weights, scaling
 
 
-def merge_base(base_file, adapters, out_dir, dtype):
+def open_base(base_arg):
+    """Return (keys, get_tensor, close) for a single-file or sharded base."""
+    from safetensors import safe_open
+
+    if os.path.isfile(base_arg):
+        handle = safe_open(base_arg, framework="pt", device="cpu")
+        keys = list(handle.keys())
+        return keys, handle.get_tensor, handle.close
+
+    index_path = os.path.join(base_arg, "model.safetensors.index.json")
+    weight_map = json.load(open(index_path))["weight_map"]
+    handles = {}
+
+    def get_tensor(key):
+        shard = weight_map[key]
+        if shard not in handles:
+            handles[shard] = safe_open(os.path.join(base_arg, shard), framework="pt", device="cpu")
+        return handles[shard].get_tensor(key)
+
+    def close():
+        for h in handles.values():
+            h.close()
+
+    return list(weight_map.keys()), get_tensor, close
+
+
+def merge_base(base_arg, adapters, out_dir, dtype):
     """Stream-merge both adapters into sharded output shards."""
     import torch
-    from safetensors import safe_open
     from safetensors.torch import save_file
 
     stats = collections.defaultdict(float)
     touched = collections.Counter()
 
-    with safe_open(base_file, framework="pt", device="cpu") as base:
-        keys = list(base.keys())
+    keys, get_tensor, close_base = open_base(base_arg)
+    try:
         n_total = len(keys)
         # Shard the output in ~4GB chunks so peak RAM stays bounded on 16GB machines.
         shard_cap = 8_000_000_000  # param-bytes budget per output shard
@@ -129,7 +164,7 @@ def merge_base(base_file, adapters, out_dir, dtype):
             shard_name = f"model-{shard_pos:05d}-of-{n_shards:05d}.safetensors"
             tensors = {}
             for key in shard_key_list:
-                tensor = base.get_tensor(key)
+                tensor = get_tensor(key)
                 delta = None
                 for weights, scaling in adapters:
                     akey = ADAPTER_PREFIX + key + ".lora_A.weight"
@@ -154,8 +189,10 @@ def merge_base(base_file, adapters, out_dir, dtype):
                 index_map[key] = shard_name
             print(f"wrote {shard_name}: {len(shard_key_list)} tensors")
             tensors.clear()
+    finally:
+        close_base()
 
-    return index_map, stats, touched, n_total
+    return index_map, stats, touched, n_total, total_size
 
 
 def main():
@@ -171,25 +208,34 @@ def main():
     for repo in (MNTP_REPO, SUPERVISED_REPO):
         p = os.path.join(adapters_dir, repo, "adapter_model.safetensors")
         if not os.path.exists(p):
-            sys.exit(f"error: adapter missing: {p} (run --fetch-missing or snapshot it)")
+            if not args.fetch_missing:
+                sys.exit(f"error: adapter missing: {p} (pass --fetch-missing to download it)")
+            from huggingface_hub import snapshot_download
+
+            print(f"fetching adapter {repo} ...")
+            snapshot_download(repo, local_dir=os.path.join(adapters_dir, repo))
     adapters = [load_adapter(adapters_dir, repo) for repo in (MNTP_REPO, SUPERVISED_REPO)]
 
-    base_file = args.base_file
-    if base_file is None:
-        candidates = sorted(glob.glob(os.path.join(build_dir, "model.safetensors")))
-        if not candidates:
-            sys.exit("error: no --base-file and no existing model.safetensors in build dir")
-        base_file = candidates[0]
-    base_file = os.path.abspath(base_file)
-    print(f"base: {base_file}")
+    base_arg = args.base_file or args.base_dir
+    if base_arg is None:
+        sys.exit("error: pass --base-file (single file) or --base-dir (sharded snapshot)")
+    base_arg = os.path.abspath(base_arg)
+    print(f"base: {base_arg}")
+    single_file_base = os.path.isfile(base_arg)
 
-    # The base file lives inside build_dir; stash it aside and write shards fresh.
-    os.rename(base_file, base_file + ".base")
+    # Only a single-file base that lives inside build_dir needs stashing aside
+    # (the output shards would otherwise collide with it).
+    base_stash = None
+    if single_file_base and os.path.dirname(base_arg) == build_dir:
+        base_stash = base_arg + ".base"
+        if os.path.exists(base_arg):
+            os.rename(base_arg, base_stash)
+        base_arg = base_stash
     try:
-        index_map, stats, touched, n_total = merge_base(base_file + ".base", adapters, build_dir, dtype)
+        index_map, stats, touched, n_total, total_size = merge_base(base_arg, adapters, build_dir, dtype)
     except Exception:
-        # Put the original file back so a failed run is not destructive.
-        os.rename(base_file + ".base", base_file)
+        if base_stash and os.path.exists(base_stash):
+            os.rename(base_stash, base_arg)
         raise
 
     index = {"metadata": {"total_size": total_size, "format": "pt"}, "weight_map": index_map}
@@ -208,10 +254,15 @@ def main():
         json.dump(report, fh, indent=2)
 
     zero = [k for k, v in stats.items() if v == 0.0]
-    if zero:
-        os.rename(base_file + ".base", base_file)
-        sys.exit(f"error: modules with ZERO delta (merge failed): {zero[:5]}")
-    os.remove(base_file + ".base")
+    if zero or not stats:
+        if base_stash and os.path.exists(base_stash):
+            os.rename(base_stash, base_arg)
+        sys.exit(
+            f"error: merge failed ({len(stats)} modules matched, {len(zero)} zero-delta); "
+            f"adapter key mapping is wrong — refusing to ship"
+        )
+    if base_stash and os.path.exists(base_stash):
+        os.remove(base_stash)
     print(f"\nverified: {len(stats)} LoRA-target modules all have nonzero deltas; "
           f"report at {os.path.join(build_dir, 'merge_report.json')}")
 
