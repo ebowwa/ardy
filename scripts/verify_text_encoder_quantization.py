@@ -42,6 +42,11 @@ def parse_args():
         help="Quantization for the candidate (int8wo). 'none' = bf16 candidate device check only.",
     )
     parser.add_argument("--candidate-device", default="mps", help="Candidate device (mps/cpu).")
+    parser.add_argument(
+        "--candidate-url",
+        default=None,
+        help="Verify the SERVED path instead: query this text-encoder server (gradio).",
+    )
     parser.add_argument("--threshold", type=float, default=0.995)
     parser.add_argument("--out", default="text_encoder_quant_check.json", help="JSON results path.")
     parser.add_argument("--text-encoders-dir", default=None, help="TEXT_ENCODERS_DIR override for the candidate load.")
@@ -90,17 +95,30 @@ def main():
     # Free the 16 GB reference before loading the candidate.
     del reference
 
-    print(f"candidate: quantization={args.candidate_quantization} device={args.candidate_device}")
-    candidate = build_encoder(
-        args.candidate_quantization, args.candidate_device, args.merged_dir, args.supervised_dir, args.text_encoders_dir
-    )
-    candidate_embeds = []
-    t0 = time.time()
-    for prompt in PROBE_PROMPTS:
-        tensor, length = candidate(prompt)
-        candidate_embeds.append(tensor[:length].float().numpy())
-    encode_time = time.time() - t0
-    print(f"candidate encoded {len(PROBE_PROMPTS)} prompts in {encode_time:.1f}s")
+    if args.candidate_url:
+        from ardy.model.text_encoder_api import TextEncoderAPI
+
+        print(f"candidate: SERVED path {args.candidate_url}")
+        candidate = TextEncoderAPI(args.candidate_url)
+        candidate_embeds = []
+        t0 = time.time()
+        for prompt in PROBE_PROMPTS:
+            tensor, length = candidate(prompt)
+            candidate_embeds.append(tensor[:length].float().numpy())
+        encode_time = time.time() - t0
+        print(f"candidate encoded {len(PROBE_PROMPTS)} prompts in {encode_time:.1f}s (server)")
+    else:
+        print(f"candidate: quantization={args.candidate_quantization} device={args.candidate_device}")
+        candidate = build_encoder(
+            args.candidate_quantization, args.candidate_device, args.merged_dir, args.supervised_dir, args.text_encoders_dir
+        )
+        candidate_embeds = []
+        t0 = time.time()
+        for prompt in PROBE_PROMPTS:
+            tensor, length = candidate(prompt)
+            candidate_embeds.append(tensor[:length].float().numpy())
+        encode_time = time.time() - t0
+        print(f"candidate encoded {len(PROBE_PROMPTS)} prompts in {encode_time:.1f}s")
 
     scores = []
     for prompt, ref, cand in zip(PROBE_PROMPTS, ref_embeds, candidate_embeds):
@@ -115,8 +133,8 @@ def main():
     verdict = minimum >= args.threshold
     results.update(
         {
-            "candidate_quantization": args.candidate_quantization,
-            "candidate_device": args.candidate_device,
+            "candidate_quantization": args.candidate_url or args.candidate_quantization,
+            "candidate_device": args.candidate_url or args.candidate_device,
             "candidate_encode_s_total": encode_time,
             "candidate_encode_s_mean": encode_time / len(PROBE_PROMPTS),
             "cos_min": minimum,
