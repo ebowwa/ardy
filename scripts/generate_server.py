@@ -18,17 +18,25 @@ WHAT IT DOES
    text_encoder=...), then one small warmup generation to prove the encoder wiring
    and pay torch's lazy per-process init. The HTTP port opens only after the warmup,
    so a /health 200 means ready.
-2. POST /generate {"prompt", "duration"=2.0, "seed"=1234, "diffusion_steps"=null,
+2. Denoiser backend: if ARDY_ORT_DIR is set and
+   <ARDY_ORT_DIR>/<resolved_model>/denoiser_fp32.onnx exists, the CFG-wrapped
+   denoiser is swapped for an ORTDenoiser ONNX-Runtime session right after
+   load_model (one graph serves every denoising step; the 3x separated-CFG batch
+   is inside the graph), logged as "denoiser: ORT fp32 (<path>)". Missing graph
+   falls back to the checkpoint's torch denoiser. /health and every response's
+   timings record "denoiser_backend": "ort-fp32" | "torch".
+3. POST /generate {"prompt", "duration"=2.0, "seed"=1234, "diffusion_steps"=null,
    "model"="ARDY-Core-RP-20FPS-Horizon40"} -> {"npz_path", "timings", "joints_md5"}.
    Deterministic per seed: random/np/torch seeded before each generation (same as
    scripts/bench_board.py's seed_everything_local). One generation at a time
    (threading.Lock; the gradio_client encoder call happens inside the request thread
    under that lock).
-3. Single-slot MRU model cache: a request naming a model other than the resident one
+4. Single-slot MRU model cache: a request naming a model other than the resident one
    releases the resident denoiser, loads the requested checkpoint, generates, and
    keeps it resident. The load cost is reported as timings.model_load_s on those
    requests only.
-4. GET /health -> {"status", "model", "generations_served", "busy"}.
+5. GET /health -> {"status", "model", "generations_served", "busy",
+   "denoiser_backend"}.
 
 Timings split: encode_s is the wall time of the remote encode (measured by wrapping
 model.text_encoder, the model's only entry into _encode_text); denoise_s is the
@@ -84,8 +92,9 @@ TEXT_ENCODER_MODE = os.environ.get("TEXT_ENCODER_MODE", "api")
 CHECKPOINTS_DIR = os.environ.get("CHECKPOINTS_DIR")
 OUTPUT_DIR = os.environ.get("ARDY_OUT_DIR", "/home/user/ardy-out")
 CFG_WEIGHT = 2.0  # scripts/generate.py default text CFG weight
+ORT_DIR = os.environ.get("ARDY_ORT_DIR")  # holds <model>/denoiser_fp32.onnx (optional)
 
-STATE = {"model": None, "resolved": None, "served": 0, "counter": 0}
+STATE = {"model": None, "resolved": None, "backend": "torch", "served": 0, "counter": 0}
 GEN_LOCK = threading.Lock()  # one generation at a time; encoder call happens under it
 MODEL_LOCK = threading.Lock()  # guards resident-model load/swap
 
@@ -119,10 +128,99 @@ def seed_everything(seed: int) -> None:
     torch.manual_seed(seed)
 
 
+class ORTDenoiser:
+    """Drop-in replacement for model.denoiser (the CFG wrapper): forwards to ONNX Runtime.
+
+    Copied from scripts/experiments/bench_ort_board.py (the trial that passed the
+    identity gate: cosine >= 0.9999999999998 vs torch). Attribute access is proxied
+    to the wrapped module so code like ``model.denoiser.latent_embedding_dim`` keeps
+    working. Inputs arrive in the wrapper's forward order (see denoising_step call
+    site); None motion_mask/observed_motion are skipped (they were baked out of the
+    graph at export time), and one graph serves every denoising step because
+    ``timesteps`` stayed a runtime input.
+    """
+
+    def __init__(self, onnx_path, inner, threads=8):
+        import onnxruntime as ort
+
+        self._inner = inner
+        so = ort.SessionOptions()
+        so.intra_op_num_threads = threads
+        so.inter_op_num_threads = 1
+        so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        self.session = ort.InferenceSession(onnx_path, so, providers=["CPUExecutionProvider"])
+        self.input_names = [i.name for i in self.session.get_inputs()]
+        self.calls = 0
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def __call__(
+        self,
+        cfg_weight_text, cfg_weight_cstr, x, history_len, generation_len, future_len,
+        history_mask, generation_mask, future_mask, history_token_mask,
+        generation_token_mask, future_token_mask, text_feat, text_feat_pad_mask,
+        timesteps, first_heading_angle, motion_mask=None, observed_motion=None,
+    ):
+        values = {
+            "cfg_weight_text": cfg_weight_text, "cfg_weight_cstr": cfg_weight_cstr,
+            "x": x, "history_len": history_len, "generation_len": generation_len,
+            "future_len": future_len, "history_mask": history_mask,
+            "generation_mask": generation_mask, "future_mask": future_mask,
+            "history_token_mask": history_token_mask, "generation_token_mask": generation_token_mask,
+            "future_token_mask": future_token_mask, "text_feat": text_feat,
+            "text_pad_mask": text_feat_pad_mask, "timesteps": timesteps,
+            "first_heading_angle": first_heading_angle, "motion_mask": motion_mask,
+            "observed_motion": observed_motion,
+        }
+        feed = {}
+        for name in self.input_names:
+            t = values[name]
+            if t is None:
+                raise ValueError(f"session input {name} got None at runtime")
+            if t.dtype == torch.bfloat16:
+                # numpy has no bfloat16 (the API text encoder serves bf16 features;
+                # the bench's zero-stub encoder was fp32 so the trial never saw
+                # this). The exported graph runs fp32 and the torch denoiser's
+                # first arithmetic promotes bf16->fp32 anyway, so this cast is
+                # value-exact.
+                t = t.to(torch.float32)
+            feed[name] = t.numpy()
+        out = self.session.run(None, feed)[0]
+        self.calls += 1
+        return torch.from_numpy(out)
+
+
 def _build_text_encoder():
     from ardy.model.load_model import load_text_encoder
 
     return load_text_encoder(mode=TEXT_ENCODER_MODE, url=TEXT_ENCODER_URL)
+
+
+def _maybe_apply_ort(model, resolved: str):
+    """Swap the CFG-wrapped denoiser for an ORT fp32 session when the model's
+    exported graph exists under ARDY_ORT_DIR. Returns (backend, onnx_path|None).
+
+    The swap goes through model._modules: assigning a non-nn.Module object to
+    model.denoiser directly raises TypeError, while _modules keeps
+    denoising_step/sampler/decode 100% PyTorch with only the per-step CFG-wrapped
+    forward running in ORT. A missing graph file falls back to torch silently; a
+    failed session build falls back with one logged line, so a resident server
+    never crash-loops on a bad export.
+    """
+    if not ORT_DIR:
+        return "torch", None
+    onnx_path = os.path.join(ORT_DIR, resolved, "denoiser_fp32.onnx")
+    if not os.path.exists(onnx_path):
+        return "torch", None
+    try:
+        model._modules["denoiser"] = ORTDenoiser(
+            onnx_path, model.denoiser, threads=torch.get_num_threads())
+    except Exception as e:
+        print(f"[model] ORT denoiser unavailable ({type(e).__name__}: {e}); using torch", flush=True)
+        return "torch", None
+    return "ort-fp32", onnx_path
 
 
 def _load_resident_model(resolved: str, text_encoder):
@@ -135,7 +233,10 @@ def _load_resident_model(resolved: str, text_encoder):
         text_encoder=text_encoder,
     )
     model.text_encoder = TimedTextEncoder(model.text_encoder)
-    return model
+    backend, onnx_path = _maybe_apply_ort(model, resolved)
+    if onnx_path is not None:
+        print(f"denoiser: ORT fp32 ({onnx_path})", flush=True)
+    return model, backend
 
 
 def get_resident_model(resolved: str, text_encoder):
@@ -152,14 +253,16 @@ def get_resident_model(resolved: str, text_encoder):
             print(f"[model] switch {STATE['resolved']} -> {resolved}; releasing resident denoiser", flush=True)
             STATE["model"] = None
             STATE["resolved"] = None
+            STATE["backend"] = "torch"
             gc.collect()
         print(f"[model] loading {resolved} ...", flush=True)
         t0 = time.perf_counter()
-        model = _load_resident_model(resolved, text_encoder)
+        model, backend = _load_resident_model(resolved, text_encoder)
         load_s = time.perf_counter() - t0
         STATE["model"] = model
         STATE["resolved"] = resolved
-        print(f"[model] loaded {resolved} in {load_s:.1f}s", flush=True)
+        STATE["backend"] = backend
+        print(f"[model] loaded {resolved} in {load_s:.1f}s (denoiser: {backend})", flush=True)
         return model, load_s
 
 
@@ -186,7 +289,7 @@ def save_motion_npz(path: str, motion_dict: dict, fps: float, text: str) -> None
 
 
 def generate_one(model, resolved: str, prompt: str, duration: float, seed: int,
-                 diffusion_steps) -> dict:
+                 diffusion_steps, backend: str = "torch") -> dict:
     """One deterministic generation on the resident model (caller holds GEN_LOCK)."""
     fps = model.motion_rep.fps
     num_frames = int(duration * fps)
@@ -254,6 +357,7 @@ def generate_one(model, resolved: str, prompt: str, duration: float, seed: int,
             "denoise_s": round(denoise_s, 3),
             "post_s": round(post_s, 3),
             "total_s": round(total_s, 3),
+            "denoiser_backend": backend,
         },
         "joints_md5": joints_md5,
         "model": resolved,
@@ -283,6 +387,7 @@ class Handler(BaseHTTPRequestHandler):
                 "model": STATE["resolved"],
                 "generations_served": STATE["served"],
                 "busy": GEN_LOCK.locked(),
+                "denoiser_backend": STATE["backend"],
             })
         else:
             self._send({"error": "not found"}, 404)
@@ -317,7 +422,10 @@ class Handler(BaseHTTPRequestHandler):
         with GEN_LOCK:
             try:
                 model, load_s = get_resident_model(resolved, SHARED_TEXT_ENCODER)
-                result = generate_one(model, resolved, prompt, duration, seed, diffusion_steps)
+                # The backend that applies to THIS generation is the one resident
+                # after get_resident_model (a switch request may have changed it).
+                backend = STATE["backend"]
+                result = generate_one(model, resolved, prompt, duration, seed, diffusion_steps, backend)
             except Exception as e:
                 self._send({"error": f"generation failed: {type(e).__name__}: {e}"}, 500)
                 return
@@ -338,7 +446,7 @@ def warmup(model, resolved: str, attempts: int = 3) -> None:
     last = None
     for i in range(attempts):
         try:
-            r = generate_one(model, resolved, "warmup", 1.0, 1234, None)
+            r = generate_one(model, resolved, "warmup", 1.0, 1234, None, STATE["backend"])
             print(f"[startup] warmup ok md5={r['joints_md5'][:12]} "
                   f"({r['timings']})", flush=True)
             return
