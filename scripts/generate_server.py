@@ -35,24 +35,41 @@ WHAT IT DOES
    "denoiser_2pass" (health) and per-request "denoiser_2pass_calls" (timings)
    as routing proof.
 3. Streaming (better-than-real-time continuous motion): POST /stream/start
-   {"prompt", "model"?, "seed"?, "crop_history_frames"?, "diffusion_steps"?} encodes
+   {"prompt", "model"?, "seed"?, "crop_history_frames"?, "diffusion_steps"?,
+   "constraints"?, "cfg_weight_cstr"=2.0, "total_chunks"=12} encodes
    the prompt ONCE (the encoder service caches embeddings), seeds the session, and
    returns {"session_id", "fps", "chunk_frames" (= gen_horizon_len),
-   "num_frames_per_token", "crop_history_frames"} (crop defaults to generate.py's
-   trained-10s-window logic). POST /stream/next {"session_id"} advances ONE
+   "num_frames_per_token", "crop_history_frames", "total_chunks", "total_frames"}
+   (crop defaults to generate.py's trained-10s-window logic; chunks are bounded so
+   constraint conditioning can be prebuilt for the WHOLE duration -- constraint
+   frames outside 0 < f < total_frames are rejected with the cap listed). With
+   "constraints" (same dict schema as /generate, see CONSTRAINT SCHEMA below) the
+   session builds load_constraints_lst + full-duration
+   create_conditions_from_constraints_batched(to_normalize=True) ONCE and every
+   chunk's _generate_window receives them with the SESSION TOTAL as the window
+   total -- __call__-faithful (lines 447-463 do the per-window slicing, history
+   masking and -global_transl root translation internally; the fixed total keeps
+   later constraints visible in the earlier windows' future regions, exactly like
+   the one-shot loop, so a waypoint lands on its frame). Plain sessions keep the
+   growing-total loop (future_len == 0, "no declared end") and pass None/None --
+   their output is bit-identical to the pre-constraint server. Constraint
+   sessions swap in the torch CFG wrapper per chunk (ARDY_ORT_KEEP_TORCH=1, same
+   as /generate) and record the chunk's real backend in timings.
+   POST /stream/next {"session_id"} advances ONE
    autoregressive chunk -- replicating ardy_model.__call__'s loop exactly:
    _generate_window with the growing total ((k+1)*chunk_frames, so future_len is 0
    every call), the recenter + heading update (lines 655-674 verbatim), then a tail
    decode of the fresh chunk -> {"chunk_npz_path", "chunk_index", "chunk_frames",
-   "timings": {"window_s", "decode_s", "total_s"}, "real_time_factor",
-   "cumulative_frames"}. POST /stream/stop drops the session. Chunk decoding skips
-   post_process_motion (per-chunk foot-skate correction risks boundary
-   discontinuities) and is TAIL-ONLY: chunk k decodes exactly the window the
-   one-shot's get_explicit_motion_from_hybrid_autoregressive would use for those
-   frames (the fresh gen_horizon_len frames plus up to crop_history_length frames
-   of hybrid history -- the FSQ decoder's temporal context -- never the whole
-   session history), so decode_s and memory stay flat as the stream grows.
-   Sessions and /generate share GEN_LOCK.
+   "timings": {"window_s", "decode_s", "total_s", "denoiser_backend"}, "real_time_factor",
+   "cumulative_frames", "total_chunks", "chunk_frames_covered"}. /stream/next past
+   the total_chunks cap fails with 409. POST /stream/stop {"session_id"} drops the
+   session. Chunk decoding skips post_process_motion (per-chunk foot-skate
+   correction risks boundary discontinuities) and is TAIL-ONLY: chunk k decodes
+   exactly the window the one-shot's get_explicit_motion_from_hybrid_autoregressive
+   would use for those frames (the fresh gen_horizon_len frames plus up to
+   crop_history_length frames of hybrid history -- the FSQ decoder's temporal
+   context -- never the whole session history), so decode_s and memory stay flat
+   as the stream grows. Sessions and /generate share GEN_LOCK.
 4. POST /generate {"prompt", "duration"=2.0, "seed"=1234, "diffusion_steps"=null,
    "crop_history_frames"=null, "model"="ARDY-Core-RP-20FPS-Horizon40",
    "constraints"=null, "cfg_weight_cstr"=2.0, "postprocess"=true} ->
@@ -182,6 +199,11 @@ ORT_TWOPASS_ENABLED = os.environ.get("ARDY_ORT_TWOPASS", "") not in ("", "0")
 ORT_KEEP_TORCH = os.environ.get("ARDY_ORT_KEEP_TORCH", "") not in ("", "0")
 # scripts/generate.py's constraint CFG weight (second float of its two-float default).
 CFG_WEIGHT_CSTR = 2.0
+# Stream sessions are bounded so constraint conditioning can be prebuilt for the
+# whole duration (full-duration motion_mask/observed_motion, like __call__ passes
+# to every window). total_chunks default/cap.
+DEFAULT_STREAM_TOTAL_CHUNKS = 12
+MAX_STREAM_TOTAL_CHUNKS = 60
 
 STATE = {"model": None, "resolved": None, "backend": "torch", "served": 0, "counter": 0}
 SESSIONS: dict = {}  # session_id -> stream state (mutated under GEN_LOCK)
@@ -762,7 +784,8 @@ def _stream_encode_once(model, prompt: str):
 
 
 def stream_start(model, resolved: str, prompt: str, seed: int, diffusion_steps,
-                 crop_history_frames) -> dict:
+                 crop_history_frames, constraints=None, cfg_weight_cstr=None,
+                 total_chunks=None) -> dict:
     fps = model.motion_rep.fps
     npt = model.num_frames_per_token
     chunk_frames = model.gen_horizon_len
@@ -777,6 +800,36 @@ def stream_start(model, resolved: str, prompt: str, seed: int, diffusion_steps,
         if crop < npt or crop % npt != 0:
             raise HttpError(f"crop_history_frames must be a positive multiple of {npt}, got {crop}", 400)
 
+    # Session length cap (chunks are bounded so constraint arrays can be prebuilt
+    # for the WHOLE duration, like __call__ passes one full-duration mask to every
+    # window). Defaults to 12 chunks.
+    chunks = DEFAULT_STREAM_TOTAL_CHUNKS if total_chunks is None else int(total_chunks)
+    if not 1 <= chunks <= MAX_STREAM_TOTAL_CHUNKS:
+        raise HttpError(f"total_chunks must be in [1, {MAX_STREAM_TOTAL_CHUNKS}], got {chunks}", 400)
+    total_frames = chunks * chunk_frames
+
+    # Constraints (same dict schema as /generate): rejected -- not dropped -- when
+    # any frame falls outside the bounded session, so a typo'd absolute frame
+    # cannot silently no-op a persistent session. Build the constraint list and
+    # the full-duration observed_motion/motion_mask ONCE here; every chunk's
+    # _generate_window slices them internally (history_start_frame onward, history
+    # frames masked out, roots translated by -global_transl) exactly like
+    # __call__ lines 447-463 do for the one-shot loop.
+    constraint_lst = []
+    if constraints:
+        if not isinstance(constraints, list) or not all(isinstance(c, dict) for c in constraints):
+            raise HttpError("constraints must be a list of constraint dicts", 400)
+        for c in constraints:
+            for f in c.get("frame_indices", []):
+                if not 0 < int(f) < total_frames:
+                    raise HttpError(
+                        f"constraint frame {f} outside the bounded session: total_chunks={chunks} "
+                        f"x chunk_frames={chunk_frames} = {total_frames} frames "
+                        f"({total_frames / fps:.1f}s at {fps} fps); raise total_chunks or move the frame", 400)
+        constraint_lst = load_constraints_lst(constraints, model.skeleton)
+    w_cstr = CFG_WEIGHT_CSTR if cfg_weight_cstr is None else float(cfg_weight_cstr)
+    cfg_weight = (CFG_WEIGHT, w_cstr) if constraint_lst else CFG_WEIGHT
+
     seed_everything(seed)
     text_feat, text_pad_mask = _stream_encode_once(model, prompt)
     # Same per-session diffusion init as __call__ lines 622-628 (denoising_step
@@ -785,6 +838,16 @@ def stream_start(model, resolved: str, prompt: str, seed: int, diffusion_steps,
     indices = list(range(steps))[::-1]
     use_timesteps = model.diffusion.space_timesteps(steps_tensor[0])[0]
     model.diffusion.calc_diffusion_vars(use_timesteps)
+
+    observed_motion, motion_mask = None, None
+    if constraint_lst:
+        lengths = torch.tensor([total_frames], device="cpu")
+        observed_motion, motion_mask = model.motion_rep.create_conditions_from_constraints_batched(
+            constraint_lst,
+            lengths,
+            to_normalize=True,
+            device="cpu",
+        )
 
     STATE["counter"] += 1
     slug = re.sub(r"[^a-z0-9]+", "-", prompt.strip().lower()).strip("-")[:30] or "stream"
@@ -809,13 +872,19 @@ def stream_start(model, resolved: str, prompt: str, seed: int, diffusion_steps,
         "steps": steps,
         "steps_tensor": steps_tensor,
         "indices": indices,
-        "cfg_weight": CFG_WEIGHT,
+        "cfg_weight": cfg_weight,
         "crop_history_length": crop,
         "chunk_frames": chunk_frames,
+        "total_chunks": chunks,
+        "total_frames": total_frames,
+        "motion_mask": motion_mask,
+        "observed_motion": observed_motion,
+        "cfg_weight_cstr": w_cstr if constraint_lst else None,
     }
     print(f"[stream {session_id}] started '{prompt.strip()[:50]}' model={resolved} "
-          f"seed={seed} steps={steps} crop={crop} chunk={chunk_frames}", flush=True)
-    return {
+          f"seed={seed} steps={steps} crop={crop} chunk={chunk_frames} "
+          f"chunks={chunks} cstr={len(constraint_lst)}", flush=True)
+    out = {
         "session_id": session_id,
         "fps": fps,
         "chunk_frames": chunk_frames,
@@ -824,7 +893,16 @@ def stream_start(model, resolved: str, prompt: str, seed: int, diffusion_steps,
         "denoising_steps": steps,
         "seed": seed,
         "model": resolved,
+        "total_chunks": chunks,
+        "total_frames": total_frames,
     }
+    if constraint_lst:
+        out["constraints"] = [
+            {"type": type(c).__name__, "name": c.name, "frame_indices": c.frame_indices.tolist()}
+            for c in constraint_lst
+        ]
+        out["cfg_weight_cstr"] = w_cstr
+    return out
 
 
 def stream_next(session: dict) -> dict:
@@ -833,42 +911,78 @@ def stream_next(session: dict) -> dict:
     H = session["chunk_frames"]
     crop = session["crop_history_length"]
     k = session["auto_step"]
+    if k >= session["total_chunks"]:
+        raise HttpError(
+            f"stream session cap reached: total_chunks={session['total_chunks']} "
+            f"({session['total_frames']} frames); start a new session to continue", 409)
+
+    constrained = session["motion_mask"] is not None
+    restore_token = None
+    if constrained:
+        # Constraint sessions run the torch CFG wrapper per chunk (the ORT graphs
+        # bake out motion_mask/observed_motion); the shim is restored right after
+        # the window so plain work keeps its backend and md5 contract.
+        restore_token = _swap_in_torch_denoiser(model)
+        ran_torch = restore_token is not None
 
     t0 = time.perf_counter()
     history_end_frame = k * H  # init_history_len is 0 for from-scratch streams
     history_start_frame = 0 if crop is None else max(0, history_end_frame - crop)
     total_frames = (k + 1) * H  # the growing total the fixed-length loop would see
 
-    with torch.no_grad():
-        # __call__ lines 630-653 (window) and 655-674 (recenter + heading), verbatim.
-        history_sequence = model._generate_window(
-            session["history_sequence"],
-            session["global_transl"],
-            history_start_frame,
-            history_end_frame,
-            total_frames,
-            session["text_feat"],
-            session["text_pad_mask"],
-            session["first_heading_angle"],
-            None,  # motion_mask
-            None,  # observed_motion
-            session["steps_tensor"],
-            session["cfg_weight"],
-            session["indices"],
-            progress_bar=lambda it: it,  # no tqdm inside a server
-        )
-        generation_len = torch.ones(1, device=model.device, dtype=torch.long) * H
-        center_frame_index = (history_end_frame + generation_len - 1).clamp(min=0)
-        history_sequence, center_pos, new_root_motion = model._recenter_history(
-            history_sequence, center_frame_index, requantize=True)
-        global_transl = session["global_transl"] + center_pos
-        if crop is not None:
-            heading_angles = model.motion_rep.get_root_heading_angle(
-                model.motion_rep.global_root_stats.unnormalize(new_root_motion))
-            cropped_start = max(0, new_root_motion.shape[1] - crop)
-            first_heading_angle = heading_angles[:, cropped_start]
-        else:
-            first_heading_angle = session["first_heading_angle"]
+    try:
+        with torch.no_grad():
+            # __call__ lines 630-653 (window) and 655-674 (recenter + heading), verbatim.
+            # Constraint sessions pass the FULL-DURATION conditioning built at
+            # /stream/start and use the SESSION TOTAL as the window total, so
+            # _generate_window does the per-window slicing itself (from
+            # history_start_frame, drops history-covered frames, translates the
+            # roots by -global_transl) and later constraints stay visible in the
+            # future region of earlier windows -- the exact semantics of __call__,
+            # which hands one full-duration mask to every window of a fixed
+            # num_gen_frames loop (this is what makes a waypoint at frame 45 land
+            # on the frame instead of 1-2 frames late). Plain sessions keep the
+            # growing-total loop (future_len == 0, no declared end) and pass
+            # None/None so their output stays bit-identical.
+            if constrained:
+                window_total_frames = session["total_frames"]
+                motion_mask = session["motion_mask"]
+                observed_motion = session["observed_motion"]
+            else:
+                window_total_frames = total_frames
+                motion_mask = None
+                observed_motion = None
+            history_sequence = model._generate_window(
+                session["history_sequence"],
+                session["global_transl"],
+                history_start_frame,
+                history_end_frame,
+                window_total_frames,
+                session["text_feat"],
+                session["text_pad_mask"],
+                session["first_heading_angle"],
+                motion_mask,
+                observed_motion,
+                session["steps_tensor"],
+                session["cfg_weight"],
+                session["indices"],
+                progress_bar=lambda it: it,  # no tqdm inside a server
+            )
+            generation_len = torch.ones(1, device=model.device, dtype=torch.long) * H
+            center_frame_index = (history_end_frame + generation_len - 1).clamp(min=0)
+            history_sequence, center_pos, new_root_motion = model._recenter_history(
+                history_sequence, center_frame_index, requantize=True)
+            global_transl = session["global_transl"] + center_pos
+            if crop is not None:
+                heading_angles = model.motion_rep.get_root_heading_angle(
+                    model.motion_rep.global_root_stats.unnormalize(new_root_motion))
+                cropped_start = max(0, new_root_motion.shape[1] - crop)
+                first_heading_angle = heading_angles[:, cropped_start]
+            else:
+                first_heading_angle = session["first_heading_angle"]
+    finally:
+        if constrained:
+            _restore_denoiser(model, restore_token)
     window_s = time.perf_counter() - t0
 
     t_dec = time.perf_counter()
@@ -921,11 +1035,15 @@ def stream_next(session: dict) -> dict:
             "window_s": round(window_s, 3),
             "decode_s": round(decode_s, 3),
             "total_s": round(total_s, 3),
-            "denoiser_backend": STATE["backend"],
+            # The backend that actually ran THIS chunk: constraint sessions execute
+            # the torch CFG wrapper even while the ORT shim is resident.
+            "denoiser_backend": "torch" if constrained and ran_torch else STATE["backend"],
         },
         "real_time_factor": round((H / fps) / max(total_s, 1e-9), 3),
         "session_id": session["session_id"],
         "model": session["resolved"],
+        "total_chunks": session["total_chunks"],
+        "chunk_frames_covered": [k * H, (k + 1) * H],
     }
 
 
@@ -1063,6 +1181,12 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(prompt, str) or not prompt.strip():
             self._send({"error": "missing prompt (string)"}, 400)
             return
+        constraints = req.get("constraints")
+        if constraints is not None and (
+            not isinstance(constraints, list) or not all(isinstance(c, dict) for c in constraints)
+        ):
+            self._send({"error": "constraints must be a list of constraint dicts"}, 400)
+            return
         try:
             seed = int(req.get("seed", 1234))
             diffusion_steps = req.get("diffusion_steps")
@@ -1071,13 +1195,22 @@ class Handler(BaseHTTPRequestHandler):
             requested = req.get("model") or DEFAULT_MODEL_NAME
             resolved = resolve_model_name(requested, checkpoints_dir=CHECKPOINTS_DIR)
             crop = req.get("crop_history_frames")
+            cfg_weight_cstr = req.get("cfg_weight_cstr")
+            if cfg_weight_cstr is not None:
+                cfg_weight_cstr = float(cfg_weight_cstr)
+            total_chunks = req.get("total_chunks")
+            if total_chunks is not None:
+                total_chunks = int(total_chunks)
         except (TypeError, ValueError) as e:
             self._send({"error": f"bad request: {e}"}, 400)
             return
         with GEN_LOCK:
             try:
                 get_resident_model(resolved, SHARED_TEXT_ENCODER)
-                payload = stream_start(STATE["model"], resolved, prompt, seed, diffusion_steps, crop)
+                payload = stream_start(STATE["model"], resolved, prompt, seed, diffusion_steps,
+                                       crop, constraints=constraints,
+                                       cfg_weight_cstr=cfg_weight_cstr,
+                                       total_chunks=total_chunks)
             except HttpError:
                 raise
             except Exception as e:
