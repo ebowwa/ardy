@@ -157,6 +157,15 @@ def parse_args():
         "outputs when the weight is zero — the server's text-only workload (one "
         "--cfg_weight float -> w_cstr=0.0, motion_mask/observed_motion=None).",
     )
+    p.add_argument(
+        "--dynamic",
+        action="store_true",
+        help="Declare token/frame axes dynamic (num_tokens/num_frames/text_len) instead of "
+        "the capture's static shapes. Default off: BOTH existing board graphs (3-pass and "
+        "2-pass) are statically declared [1,10,148]-class shapes, so multi-window workloads "
+        "(streaming chunks, >2s one-shots) need this flag on BOTH variants plus a re-export "
+        "and a fresh identity gate before ORT can serve them.",
+    )
     return p.parse_args()
 
 
@@ -307,7 +316,24 @@ def main():
     # traced through the `is not None` branches and baked out of the graph.
     input_names = list(WRAPPER_ARG_ORDER)
     export_args = tuple(wrapper_inputs[n] for n in input_names)
-    print(f"\nexporting ONNX (opset {args.opset}, static shapes) -> {fp32_path}", flush=True)
+    dynamic_axes = None
+    if args.dynamic:
+        # num_frames = num_tokens * num_frames_per_token is derived from tensor shapes
+        # inside the traced forward, so keeping the token axis symbolic keeps the frame
+        # axis consistent (the masks stay per-frame/per-token rank-2 with symbolic dim 1).
+        dynamic_axes = {
+            "x": {1: "num_tokens"},
+            "history_mask": {1: "num_frames"},
+            "generation_mask": {1: "num_frames"},
+            "future_mask": {1: "num_frames"},
+            "history_token_mask": {1: "num_tokens"},
+            "generation_token_mask": {1: "num_tokens"},
+            "future_token_mask": {1: "num_tokens"},
+            "text_feat": {1: "text_len"},
+            "text_pad_mask": {1: "text_len"},
+            "output": {1: "num_tokens"},
+        }
+    print(f"\nexporting ONNX (opset {args.opset}, {'dynamic' if args.dynamic else 'static'} shapes) -> {fp32_path}", flush=True)
     t0 = time.time()
     with _onnx_export_mode(), torch.no_grad():
         torch.onnx.export(
@@ -316,7 +342,7 @@ def main():
             fp32_path,
             input_names=input_names,
             output_names=["output"],
-            dynamic_axes=None,
+            dynamic_axes=dynamic_axes,
             opset_version=args.opset,
             do_constant_folding=True,
             dynamo=False,
