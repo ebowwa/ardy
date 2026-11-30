@@ -88,6 +88,7 @@ USAGE
 
 from __future__ import annotations
 
+import collections
 import gc
 import hashlib
 import json
@@ -392,26 +393,37 @@ def _load_resident_model(resolved: str, text_encoder):
     return model, backend
 
 
-def get_resident_model(resolved: str, text_encoder):
-    """Single-slot MRU cache. Returns (model, model_load_s or None).
+MODEL_SLOTS = int(os.environ.get("ARDY_MODEL_SLOTS", "2"))  # LRU cap; 1 = old behavior
+MODEL_LRU: "collections.OrderedDict[str, dict]" = collections.OrderedDict()
 
-    The previous denoiser is released BEFORE the new load so peak RAM stays at
-    text-encoder service (separate process) + one denoiser; a failed load simply
-    leaves the slot empty and the next request retries it.
+
+def get_resident_model(resolved: str, text_encoder):
+    """LRU model cache (default 2 slots: Core + G1 resident simultaneously).
+
+    Returns (model, model_load_s or None). A hit costs nothing; a miss loads and
+    evicts the oldest slot beyond the cap (the previous denoiser is released
+    BEFORE the new load so peak RAM stays bounded). ARDY_MODEL_SLOTS=1 restores
+    the old single-slot behavior (a switch releases and reloads).
     """
     with MODEL_LOCK:
-        if STATE["resolved"] == resolved and STATE["model"] is not None:
-            return STATE["model"], None
-        if STATE["model"] is not None:
-            print(f"[model] switch {STATE['resolved']} -> {resolved}; releasing resident denoiser", flush=True)
-            STATE["model"] = None
-            STATE["resolved"] = None
-            STATE["backend"] = "torch"
+        slot = MODEL_LRU.get(resolved)
+        if slot is not None:
+            MODEL_LRU.move_to_end(resolved)
+            STATE["resolved"] = resolved
+            STATE["model"] = slot["model"]
+            STATE["backend"] = slot["backend"]
+            return slot["model"], None
+        if resolved in MODEL_LRU:
+            del MODEL_LRU[resolved]
+        while len(MODEL_LRU) >= max(1, MODEL_SLOTS):
+            oldest, _slot = MODEL_LRU.popitem(last=False)
+            print(f"[model] evicting {oldest} (LRU cap {MODEL_SLOTS}); releasing resident denoiser", flush=True)
             gc.collect()
         print(f"[model] loading {resolved} ...", flush=True)
         t0 = time.perf_counter()
         model, backend = _load_resident_model(resolved, text_encoder)
         load_s = time.perf_counter() - t0
+        MODEL_LRU[resolved] = {"model": model, "backend": backend}
         STATE["model"] = model
         STATE["resolved"] = resolved
         STATE["backend"] = backend
