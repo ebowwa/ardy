@@ -1,0 +1,289 @@
+#!/usr/bin/env python
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""Probe the per-step denoiser inputs, export the CFG-wrapped denoiser to ONNX, quantize int8-dynamic.
+
+Experiment script for the ORT-vs-torch CPU board trial (AMD Zen2, BC-250 board).
+
+What it does (in one pass, serially):
+  1. Loads the ARDY model exactly like scripts/bench_board.py (no text encoder, fixed stub).
+  2. Runs ONE real generation forward (fixed seed) with a spy on ``Ardy.denoising_step`` to
+     capture the tensors that actually enter ``model.denoiser`` (the AutoLatentCFG wrapper,
+     which internally triples the batch for separated CFG — the real CFG factor is 3x).
+  3. Exports ``model.denoiser`` (the CFG wrapper) to ONNX with those REAL captured inputs at
+     fixed representative shapes (no dynamic axes) via torch.onnx.export, reusing the
+     proven ``_onnx_export_mode`` helper from scripts/export_onnx.py.
+  4. Quantizes the ONNX to int8-dynamic with onnxruntime.quantization.quantize_dynamic
+     (weight_type=QuantType.QInt8; x86-friendly).
+  5. Parity check at step level: torch wrapper vs ORT fp32 vs ORT int8 on the captured inputs,
+     max abs diff per output element.
+
+The per-step callable IS the CFG-wrapped denoiser: one exported call == one denoising step
+including CFG combine. The diffusion sampler update and the final decode stay in PyTorch in
+the bench script (bench_ort_board.py), which runs the full generation loop through this ONNX.
+
+Examples:
+    python scripts/experiments/export_denoiser_ort.py --model ARDY-Core-RP-20FPS-Horizon40
+    python scripts/experiments/export_denoiser_ort.py --model ARDY-G1-RP-25FPS-Horizon52 --probe-only
+"""
+
+import argparse
+import json
+import os
+import sys
+import time
+
+import numpy as np
+import torch
+
+# repo root = scripts/experiments/<this file> -> repo
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path.insert(0, REPO_ROOT)
+sys.path.insert(0, os.path.join(REPO_ROOT, "scripts"))
+
+from bench_board import seed_everything_local, stub_text_encoder  # noqa: E402
+
+WRAPPER_ARG_ORDER = [
+    "cfg_weight_text", "cfg_weight_cstr", "x", "history_len", "generation_len", "future_len",
+    "history_mask", "generation_mask", "future_mask", "history_token_mask",
+    "generation_token_mask", "future_token_mask", "text_feat", "text_pad_mask",
+    "timesteps", "first_heading_angle", "motion_mask", "observed_motion",
+]
+
+
+def parse_args():
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--model", required=True, help="Model name (see registry).")
+    p.add_argument("--checkpoints-dir", default=None)
+    p.add_argument("--prompt", default="benchmark stub prompt")
+    p.add_argument("--duration", type=float, default=2.0)
+    p.add_argument("--seed", type=int, default=1234)
+    p.add_argument("--cfg-weight", type=float, default=2.0)
+    p.add_argument("--out-dir", default=None, help="Where to write onnx/json (default: ~/ort_trial/<model>).")
+    p.add_argument("--opset", type=int, default=17)
+    p.add_argument("--weight-type", choices=("int8", "uint8"), default="int8")
+    p.add_argument("--per-channel", action="store_true", help="Per-channel weight quantization (helps transformers).")
+    p.add_argument("--suffix", default=None, help="Filename suffix for the quantized model.")
+    p.add_argument("--probe-only", action="store_true", help="Only print captured shapes; no export.")
+    p.add_argument("--skip-quantize", action="store_true")
+    return p.parse_args()
+
+
+def describe(name, t):
+    if t is None:
+        return f"{name}: None"
+    if isinstance(t, torch.Tensor):
+        vals = ""
+        if t.numel() <= 4:
+            vals = f" values={t.flatten().tolist()}"
+        return f"{name}: shape={tuple(t.shape)} dtype={t.dtype}{vals}"
+    return f"{name}: {type(t).__name__} = {t}"
+
+
+def main():
+    args = parse_args()
+    torch.set_num_threads(8)
+
+    from ardy.model.load_model import load_model
+    from ardy.model.loading import get_env_var
+    from ardy.model.registry import resolve_model_name
+
+    checkpoints_dir = args.checkpoints_dir or get_env_var("CHECKPOINTS_DIR")
+    resolved = resolve_model_name(args.model, checkpoints_dir=checkpoints_dir)
+    print(f"loading {resolved} ...", flush=True)
+    model = load_model(resolved, device="cpu", checkpoints_dir=checkpoints_dir, text_encoder=False)
+    model.text_encoder = stub_text_encoder
+    model.eval()
+
+    fps = model.motion_rep.fps
+    num_frames = int(args.duration * fps)
+    steps = int(model.diffusion.num_base_steps)
+    nfpt = model.num_frames_per_token
+    gen_horizon_len = model.gen_horizon_len
+    print(
+        f"fps={fps} frames={num_frames} gen_horizon_len={gen_horizon_len} "
+        f"num_frames_per_token={nfpt} denoising_steps={steps}"
+    )
+
+    # ── 1. Build the same inputs bench_board.py uses ──
+    texts = [args.prompt]
+    lengths = torch.tensor([num_frames] * len(texts))
+    from ardy.motion_rep.tools import length_to_mask
+
+    pad_mask = length_to_mask(lengths)
+    first_heading = torch.zeros(len(texts))
+    seed_everything_local(args.seed)
+
+    # ── 2. Spy on denoising_step to capture what enters model.denoiser ──
+    records = []
+    orig_step = model.denoising_step
+
+    def spy(*step_args, **step_kwargs):
+        records.append(step_args)
+        return orig_step(*step_args, **step_kwargs)
+
+    model.denoising_step = spy
+    t0 = time.time()
+    with torch.no_grad():
+        model(
+            texts,
+            num_frames,
+            num_denoising_steps=steps,
+            pad_mask=pad_mask,
+            first_heading_angle=first_heading,
+            motion_mask=None,
+            observed_motion=None,
+            cfg_weight=args.cfg_weight,
+            progress_bar=lambda it: it,
+        )
+    del model.denoising_step
+    print(f"reference forward: {time.time() - t0:.2f}s, captured {len(records)} denoising_step calls")
+
+    if len(records) != steps:
+        raise SystemExit(f"expected {steps} steps, captured {len(records)}")
+
+    # Reconstruct t_map exactly as denoising_step does (outside the wrapper).
+    num_denoising_steps_arg = records[0][16]
+    use_timesteps, map_tensor = model.diffusion.space_timesteps(int(num_denoising_steps_arg[0]))
+    t_maps = [map_tensor[rec[12]] for rec in records]
+    print(f"t per step: {[int(r[12][0]) for r in records]}")
+    print(f"t_map per step: {[int(tm[0]) for tm in t_maps]}")
+
+    # Masks must be identical across steps (they are loop-invariant).
+    # rec indices: 0 x, 1 history_len, 2 generation_len, 3 future_len, 4..9 masks,
+    # 10 text_feat, 11 text_pad_mask, 12 t, 13 first_heading_angle, 14 motion_mask,
+    # 15 observed_motion, 16 num_denoising_steps, 17 cfg_weight
+    for idx, name in ((1, "history_len"), (2, "generation_len"), (3, "future_len"),
+                      (4, "history_mask"), (5, "generation_mask"), (6, "future_mask"),
+                      (7, "history_token_mask"), (8, "generation_token_mask"), (9, "future_token_mask"),
+                      (10, "text_feat"), (11, "text_pad_mask"), (13, "first_heading_angle")):
+        for rec in records[1:]:
+            assert torch.equal(records[0][idx], rec[idx]), f"{name} differs between steps"
+    if records[0][14] is not None or records[0][15] is not None:
+        raise SystemExit("expected motion_mask/observed_motion=None in this workload")
+
+    # ── 3. Assemble the wrapper inputs from real captured tensors ──
+    rec = records[0]
+    if isinstance(args.cfg_weight, (tuple, list)):
+        w_text, w_cstr = args.cfg_weight
+    else:
+        w_text, w_cstr = args.cfg_weight, 0.0
+    wrapper_inputs = {
+        "cfg_weight_text": torch.tensor([w_text], dtype=torch.float32),
+        "cfg_weight_cstr": torch.tensor([w_cstr], dtype=torch.float32),
+        "x": rec[0], "history_len": rec[1], "generation_len": rec[2], "future_len": rec[3],
+        "history_mask": rec[4], "generation_mask": rec[5], "future_mask": rec[6],
+        "history_token_mask": rec[7], "generation_token_mask": rec[8], "future_token_mask": rec[9],
+        "text_feat": rec[10], "text_pad_mask": rec[11],
+        "timesteps": t_maps[0], "first_heading_angle": rec[13],
+        "motion_mask": rec[14], "observed_motion": rec[15],
+    }
+
+    print("\n── captured inputs entering model.denoiser (step 0) ──")
+    for name in WRAPPER_ARG_ORDER:
+        print("  " + describe(name, wrapper_inputs[name]))
+
+    meta = {
+        "model": resolved,
+        "fps": fps, "num_frames": num_frames, "gen_horizon_len": gen_horizon_len,
+        "num_frames_per_token": nfpt, "denoising_steps": steps,
+        "num_tokens": int(wrapper_inputs["x"].shape[1]),
+        "dim_token": int(wrapper_inputs["x"].shape[2]),
+        "num_text_tokens": int(wrapper_inputs["text_feat"].shape[1]),
+        "llm_dim": int(wrapper_inputs["text_feat"].shape[2]),
+        "t_maps": [int(tm[0]) for tm in t_maps],
+        "seed": args.seed, "cfg_weight": args.cfg_weight,
+        "t_map_dtype": str(t_maps[0].dtype),
+    }
+
+    if args.probe_only:
+        print("\nprobe-only: done.")
+        return
+
+    out_dir = args.out_dir or os.path.expanduser(f"~/ort_trial/{resolved}")
+    os.makedirs(out_dir, exist_ok=True)
+    fp32_path = os.path.join(out_dir, "denoiser_fp32.onnx")
+    suffix = args.suffix or f"int8dynamic_{args.weight_type}" + ("_pc" if args.per_channel else "")
+    int8_path = os.path.join(out_dir, f"denoiser_{suffix}.onnx")
+
+    # ── 4. Export the CFG wrapper to ONNX (fixed shapes, real inputs) ──
+    from export_onnx import _onnx_export_mode  # proven TorchScript-export state helper
+
+    export_module = model.denoiser
+    # All 18 positional args (the Separated forward has no defaults): None inputs are
+    # traced through the `is not None` branches and baked out of the graph.
+    input_names = list(WRAPPER_ARG_ORDER)
+    export_args = tuple(wrapper_inputs[n] for n in input_names)
+    print(f"\nexporting ONNX (opset {args.opset}, static shapes) -> {fp32_path}", flush=True)
+    t0 = time.time()
+    with _onnx_export_mode(), torch.no_grad():
+        torch.onnx.export(
+            export_module,
+            export_args,
+            fp32_path,
+            input_names=input_names,
+            output_names=["output"],
+            dynamic_axes=None,
+            opset_version=args.opset,
+            do_constant_folding=True,
+            dynamo=False,
+        )
+    print(f"export done in {time.time() - t0:.1f}s, size={os.path.getsize(fp32_path) / 1e6:.0f}MB")
+
+    # ── 5. Quantize int8-dynamic ──
+    if not args.skip_quantize:
+        import onnxruntime as ort
+        from onnxruntime.quantization import QuantType, quantize_dynamic
+
+        wtype = QuantType.QInt8 if args.weight_type == "int8" else QuantType.QUInt8
+        print(
+            f"quantize_dynamic(weight_type={args.weight_type}, per_channel={args.per_channel}) -> {int8_path}",
+            flush=True,
+        )
+        t0 = time.time()
+        quantize_dynamic(fp32_path, int8_path, weight_type=wtype, per_channel=args.per_channel)
+        print(f"quantize done in {time.time() - t0:.1f}s, size={os.path.getsize(int8_path) / 1e6:.0f}MB")
+
+    # ── 6. Step-level parity: torch vs ORT fp32 vs ORT int8 ──
+    import onnxruntime as ort
+
+    so = ort.SessionOptions()
+    so.intra_op_num_threads = 8
+    so.inter_op_num_threads = 1
+    so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+
+    with torch.no_grad():
+        ref = model.denoiser(*[wrapper_inputs[n] for n in WRAPPER_ARG_ORDER])
+
+    def ort_out(path):
+        sess = ort.InferenceSession(path, so, providers=["CPUExecutionProvider"])
+        names = {i.name for i in sess.get_inputs()}
+        feed = {n: wrapper_inputs[n].numpy() for n in input_names if n in names and wrapper_inputs[n] is not None}
+        missing = names - set(feed)
+        assert not missing, f"session wants inputs we did not export: {missing}"
+        return sess.run(None, feed)[0]
+
+    ref_np = ref.numpy()
+    fp32_np = ort_out(fp32_path)
+    print("\n── step-level parity (max abs diff vs torch fp32) ──")
+    print(f"ORT fp32:  max={np.abs(ref_np - fp32_np).max():.3e} mean={np.abs(ref_np - fp32_np).mean():.3e}")
+    if not args.skip_quantize:
+        q_np = ort_out(int8_path)
+        print(f"ORT int8:  max={np.abs(ref_np - q_np).max():.3e} mean={np.abs(ref_np - q_np).mean():.3e}")
+        meta["parity_ort_fp32_max"] = float(np.abs(ref_np - fp32_np).max())
+        meta["parity_ort_int8_max"] = float(np.abs(ref_np - q_np).max())
+    meta["parity_ort_fp32_mean"] = float(np.abs(ref_np - fp32_np).mean())
+
+    meta["fp32_onnx_mb"] = os.path.getsize(fp32_path) / 1e6
+    if os.path.exists(int8_path):
+        meta["int8_onnx_mb"] = os.path.getsize(int8_path) / 1e6
+    meta["output_shape"] = list(ref_np.shape)
+    with open(os.path.join(out_dir, "export_meta.json"), "w") as f:
+        json.dump(meta, f, indent=2)
+    print(f"\nmeta written to {os.path.join(out_dir, 'export_meta.json')}")
+    print(json.dumps(meta, indent=2))
+
+
+if __name__ == "__main__":
+    main()
