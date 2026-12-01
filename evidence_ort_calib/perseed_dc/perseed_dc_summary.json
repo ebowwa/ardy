@@ -1,0 +1,69 @@
+{
+  "lever": "per-seed DC calibration (feeds+absmax from the gate seed itself)",
+  "rows": [
+    {
+      "variant": "",
+      "seed": 7,
+      "motion_cosine": 0.9990174143056509,
+      "foot_contact_agreement": 0.96875,
+      "relative_temporal_jitter_increase": 0.26468658994778577,
+      "passed": true
+    },
+    {
+      "variant": "",
+      "seed": 7,
+      "motion_cosine": 0.9967892018515602,
+      "foot_contact_agreement": 0.96875,
+      "relative_temporal_jitter_increase": 0.11931839061064771,
+      "passed": true
+    },
+    {
+      "variant": "",
+      "seed": 99,
+      "motion_cosine": 0.9841896069247738,
+      "foot_contact_agreement": 0.8875,
+      "relative_temporal_jitter_increase": 0.10008252748141197,
+      "passed": false
+    },
+    {
+      "variant": "",
+      "seed": 99,
+      "motion_cosine": 0.9826799781892576,
+      "foot_contact_agreement": 0.775,
+      "relative_temporal_jitter_increase": 0.24867855322609766,
+      "passed": false
+    },
+    {
+      "variant": "",
+      "seed": 1234,
+      "motion_cosine": 0.99734109898342,
+      "foot_contact_agreement": 0.91875,
+      "relative_temporal_jitter_increase": 0.6092623221057931,
+      "passed": false
+    },
+    {
+      "variant": "",
+      "seed": 1234,
+      "motion_cosine": 0.9991235820075572,
+      "foot_contact_agreement": 0.91875,
+      "relative_temporal_jitter_increase": 0.21257655680179485,
+      "passed": false
+    },
+    {
+      "variant": "",
+      "seed": 2025,
+      "motion_cosine": 0.9997835129399063,
+      "foot_contact_agreement": 0.9875,
+      "relative_temporal_jitter_increase": 0.8401063767605658,
+      "passed": true
+    },
+    {
+      "variant": "",
+      "seed": 2025,
+      "motion_cosine": 0.9998962951261401,
+      "foot_contact_agreement": 1.0,
+      "relative_temporal_jitter_increase": 0.49863849421348677,
+      "passed": true
+    }
+  ]
+}

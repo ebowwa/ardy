@@ -1,0 +1,210 @@
+{
+  "model": "ARDY-Core-RP-20FPS-Horizon40",
+  "gate0_bit_identical": true,
+  "cases": [
+    {
+      "seed": 1234,
+      "duration": 2.0,
+      "num_frames": 40,
+      "keys": {
+        "local_rot_mats": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "6529037c23af",
+          "md5_zeros": "6529037c23af"
+        },
+        "global_rot_mats": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "047c47f45318",
+          "md5_zeros": "047c47f45318"
+        },
+        "posed_joints": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "6e457387d8c0",
+          "md5_zeros": "6e457387d8c0",
+          "cosine": 0.9999999097401238
+        },
+        "root_positions": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "2515f408127f",
+          "md5_zeros": "2515f408127f"
+        },
+        "smooth_root_pos": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "2515f408127f",
+          "md5_zeros": "2515f408127f"
+        },
+        "foot_contacts": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "764ad2509898",
+          "md5_zeros": "764ad2509898"
+        },
+        "global_root_heading": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "38d9b56de457",
+          "md5_zeros": "38d9b56de457"
+        }
+      },
+      "bit_identical": true
+    },
+    {
+      "seed": 7,
+      "duration": 2.0,
+      "num_frames": 40,
+      "keys": {
+        "local_rot_mats": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "5807da62bca3",
+          "md5_zeros": "5807da62bca3"
+        },
+        "global_rot_mats": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "5394af8b1893",
+          "md5_zeros": "5394af8b1893"
+        },
+        "posed_joints": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "79f16c21f093",
+          "md5_zeros": "79f16c21f093",
+          "cosine": 1.0
+        },
+        "root_positions": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "f9b8dc2d0008",
+          "md5_zeros": "f9b8dc2d0008"
+        },
+        "smooth_root_pos": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "f9b8dc2d0008",
+          "md5_zeros": "f9b8dc2d0008"
+        },
+        "foot_contacts": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "06dcc2c0c434",
+          "md5_zeros": "06dcc2c0c434"
+        },
+        "global_root_heading": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "ae2e8f02b001",
+          "md5_zeros": "ae2e8f02b001"
+        }
+      },
+      "bit_identical": true
+    },
+    {
+      "seed": 1234,
+      "duration": 3.5,
+      "num_frames": 70,
+      "keys": {
+        "local_rot_mats": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "5d0b09e1e4bc",
+          "md5_zeros": "5d0b09e1e4bc"
+        },
+        "global_rot_mats": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "19f82105390f",
+          "md5_zeros": "19f82105390f"
+        },
+        "posed_joints": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "212ff8df7d64",
+          "md5_zeros": "212ff8df7d64",
+          "cosine": 1.0
+        },
+        "root_positions": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "bd10b3f70ba7",
+          "md5_zeros": "bd10b3f70ba7"
+        },
+        "smooth_root_pos": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "bd10b3f70ba7",
+          "md5_zeros": "bd10b3f70ba7"
+        },
+        "foot_contacts": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "3835186620ce",
+          "md5_zeros": "3835186620ce"
+        },
+        "global_root_heading": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "4a2e119f37e7",
+          "md5_zeros": "4a2e119f37e7"
+        }
+      },
+      "bit_identical": true
+    },
+    {
+      "seed": 7,
+      "duration": 3.5,
+      "num_frames": 70,
+      "keys": {
+        "local_rot_mats": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "3e6593a49785",
+          "md5_zeros": "3e6593a49785"
+        },
+        "global_rot_mats": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "211b4e967f38",
+          "md5_zeros": "211b4e967f38"
+        },
+        "posed_joints": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "5c0b5f6ab484",
+          "md5_zeros": "5c0b5f6ab484",
+          "cosine": 0.9999998853099212
+        },
+        "root_positions": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "8fbe19adc1d4",
+          "md5_zeros": "8fbe19adc1d4"
+        },
+        "smooth_root_pos": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "8fbe19adc1d4",
+          "md5_zeros": "8fbe19adc1d4"
+        },
+        "foot_contacts": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "1229bfcd2f80",
+          "md5_zeros": "1229bfcd2f80"
+        },
+        "global_root_heading": {
+          "bit_identical": true,
+          "max_abs": 0.0,
+          "md5_none": "1d31616c5673",
+          "md5_zeros": "1d31616c5673"
+        }
+      },
+      "bit_identical": true
+    }
+  ]
+}
