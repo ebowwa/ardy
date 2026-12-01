@@ -114,3 +114,56 @@ def test_cli_threshold_failure_writes_json(tmp_path, monkeypatch, capsys):
     assert compare_cli.main() == 1
     assert '"passed": false' in capsys.readouterr().out
     assert '"root_final_error_m": 0.2' in output_path.read_text()
+
+
+def _walk_motion(seed: int, fps: float = 20.0, frames: int = 40, cadence_hz: float = 1.0):
+    """Synthetic walk: root moves forward, joints oscillate, square-wave contacts."""
+    import numpy as np
+
+    rng = np.random.default_rng(seed)
+    t = np.arange(frames) / fps
+    joints = np.zeros((frames, 6, 3))
+    joints[:, :, 0] = 1.0 * t[:, None]
+    joints[:, 1:, 1] = 0.05 * np.sin(2 * np.pi * cadence_hz * t)[:, None] + 0.01 * rng.standard_normal((frames, 5))
+    joints[:, 1:, 2] = 0.3 + 0.1 * np.cos(2 * np.pi * cadence_hz * t)[:, None]
+    root = np.zeros((frames, 3))
+    root[:, 0] = 1.0 * t
+    root[:, 2] = 0.9
+    contact = (np.cos(2 * np.pi * cadence_hz * t)[:, None] > 0).astype(float).repeat(4, axis=1)
+    return {"posed_joints": joints, "root_positions": root, "foot_contacts": contact, "fps": np.array(fps)}
+
+
+def test_gait_metrics_identical_motion():
+    motion = _walk_motion(seed=1)
+    metrics = compare_motions(motion, motion)
+    assert metrics["cadence_ratio"] == 1.0
+    assert metrics["joint_energy_ratio"] == 1.0
+    assert metrics["root_path_deviation_m"] == 0.0
+    assert metrics["max_contact_cross_agreement"] == 1.0
+
+
+def test_gait_metrics_phase_shifted_contacts_still_agree():
+    motion_a = _walk_motion(seed=1)
+    motion_b = _walk_motion(seed=1)
+    motion_b["foot_contacts"] = np.roll(motion_b["foot_contacts"], 2, axis=0)
+    motion_b["root_positions"] = np.roll(motion_b["root_positions"], 2, axis=0)
+    metrics = compare_motions(motion_a, motion_b)
+    assert metrics["max_contact_cross_agreement"] >= 0.9
+    assert metrics["cadence_ratio"] == 1.0
+
+
+def test_gait_metrics_double_cadence_detected():
+    import numpy as np
+
+    fast = _walk_motion(seed=1, cadence_hz=2.0)
+    slow = _walk_motion(seed=1, cadence_hz=1.0)
+    metrics = compare_motions(slow, fast)
+    assert metrics["cadence_ratio"] == 2.0
+
+
+def test_range_thresholds_two_sided():
+    metrics = {"cadence_ratio": 1.9}
+    gate = evaluate_thresholds(metrics, {}, {"cadence_ratio": (0.8, 1.25)})
+    assert gate["passed"] is False
+    gate = evaluate_thresholds({"cadence_ratio": 1.1}, {}, {"cadence_ratio": (0.8, 1.25)})
+    assert gate["passed"] is True
