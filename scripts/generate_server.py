@@ -203,7 +203,10 @@ CFG_WEIGHT_CSTR = 2.0
 # whole duration (full-duration motion_mask/observed_motion, like __call__ passes
 # to every window). total_chunks default/cap.
 DEFAULT_STREAM_TOTAL_CHUNKS = 12
-MAX_STREAM_TOTAL_CHUNKS = 60
+# Cap bounds a session's total chunks. Constraint sessions build full-duration
+# conditioning, so the default stays modest; raise via env for long-session soaks
+# (state is bounded by the history crop, so chunk cost stays flat — verified).
+MAX_STREAM_TOTAL_CHUNKS = int(os.environ.get("ARDY_MAX_TOTAL_CHUNKS", "60"))
 
 STATE = {"model": None, "resolved": None, "backend": "torch", "served": 0, "counter": 0}
 SESSIONS: dict = {}  # session_id -> stream state (mutated under GEN_LOCK)
